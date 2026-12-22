@@ -29,7 +29,7 @@ def pad_board(grid):
     # Pad legacy 26-row fixture boards to the current board height
     return [[0] * COLS for _ in range(ROWS - len(grid))] + [row[:] for row in grid]
 
-def move_matrix_for(grid, piece_type, held_piece):
+def move_matrix_for(grid, piece_type, held_piece, algo='brute-force'):
     # Move matrix for a player with a given board and pieces (brute-force = ground truth)
     game = fresh_game()
     player = game.players[0]
@@ -37,7 +37,7 @@ def move_matrix_for(grid, piece_type, held_piece):
     player.piece = Piece(type=piece_type)
     player.piece.move_to_spawn()
     player.held_piece = held_piece
-    return get_move_matrix(player, algo='brute-force')
+    return get_move_matrix(player, algo=algo)
 
 _TINY = {}
 def tiny_network():
@@ -212,7 +212,7 @@ def test_network_instantiation():
 
 def test_network_evaluate():
     config, model = tiny_network()
-    value, policy = evaluate(config, fresh_game(), model)
+    value, policy, aux = evaluate(config, fresh_game(), model)
 
     assert config.value_min <= value <= config.value_max
     assert policy.shape == POLICY_SHAPE
@@ -226,7 +226,7 @@ def test_network_evaluate_tflite():
     tflite_config.use_tflite = True
 
     interpreter = get_interpreter(model)
-    value, policy = evaluate(tflite_config, fresh_game(), interpreter)
+    value, policy, aux = evaluate(tflite_config, fresh_game(), interpreter)
 
     assert config.value_min <= value <= config.value_max
     assert policy.shape == POLICY_SHAPE
@@ -379,6 +379,35 @@ def test_reflect_policy_matches_mirrored_board():
 
         reflected = np.array(reflect_policy(matrix), dtype=float)
         assert np.array_equal(reflected.astype(bool), mirrored_matrix.astype(bool))
+
+def test_move_generation_t_spin_board_dual_spin_index():
+    # util_t_spin_board is special: it has one cell (T rotation 3, row 37, col 5)
+    # reachable both via a regular spin (t_spin_index 1, policy index 22) and via
+    # a spin that used the last wallkick (t_spin_index 2, policy index 26), while
+    # the non-spin placement at that same cell (policy index 18) is illegal. This
+    # exercises _checked_index/_convert_placements_to_policy's ability to track
+    # rotation, row, col, AND t_spin_index as independent axes instead of
+    # collapsing same-cell placements together.
+    matrix = move_matrix_for(util_t_spin_board, "T", "T")
+
+    non_spin_idx, spin_idx, mini_spin_idx = (
+        policy_piece_to_index["T"][3][0],
+        policy_piece_to_index["T"][3][1],
+        policy_piece_to_index["T"][3][2],
+    )
+    row, col = 37, 5
+
+    assert matrix[spin_idx][row][col] == True
+    assert matrix[mini_spin_idx][row][col] == True
+    assert matrix[non_spin_idx][row][col] == False
+
+    # Ground truth (brute-force) must be reproduced exactly by the convolutional
+    # algorithm, including this dual-index cell -- the case most likely to break
+    # if rotation/wallkick bookkeeping in the BFS traversal is wrong.
+    conv_matrix = move_matrix_for(util_t_spin_board, "T", "T", algo="convolutional")
+    assert conv_matrix[spin_idx][row][col] == True
+    assert conv_matrix[mini_spin_idx][row][col] == True
+    assert np.array_equal(np.asarray(conv_matrix, dtype=bool), np.asarray(matrix, dtype=bool))
 
 def test_reflections(monkeypatch):
     # Tests that double reflections return the original grid, pieces, and policy.

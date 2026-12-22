@@ -2,6 +2,7 @@ from const import *
 import numpy as np
 from scipy import signal
 from collections import deque
+from operator import itemgetter
 from piece_location import PieceLocation
 
 # Binary masks for each (piece type, rotation), precomputed once.
@@ -22,6 +23,12 @@ PIECE_MASKS = {
     piece_type: [_mino_mask(piece_type, rotation) for rotation in range(4)]
     for piece_type in mino_coords_dict
 }
+
+# Movement graphs from convolve_grid_with_piece are always (ROWS, COLS) --
+# 'valid'-mode correlation output shape cancels the mask size against the
+# padding added for it, regardless of piece/rotation.
+GRAPH_H = ROWS
+GRAPH_W = COLS
 
 
 class MoveGenerator:
@@ -143,12 +150,10 @@ class MoveGenerator:
     
     def _get_highest_row(self):
         """Find the highest occupied row in the grid."""
-        grid = self.sim_player.board.grid
-        for row in range(len(grid)):
-            for col in range(len(grid[0])):
-                if grid[row][col] != 0:
-                    return row
-        return len(grid)
+        grid = np.asarray(self.sim_player.board.grid)
+        occupied = (grid != 0).any(axis=1)
+        first = int(occupied.argmax())
+        return first if occupied[first] else len(grid)
     
     def _check_add_to_sets(self, piece_type, piece_location, check_placement=False):
         """Add a location to be checked if not already processed."""
@@ -354,7 +359,7 @@ class MoveGenerator:
             graph_row = new_y + row_buffer
             graph_col = new_x + col_buffer
 
-            if 0 <= graph_row < len(graph) and 0 <= graph_col < len(graph[0]):
+            if 0 <= graph_row < GRAPH_H and 0 <= graph_col < GRAPH_W:
                 # Graph value 1 or 2 means the position is collision-free
                 fits = graph[graph_row][graph_col] != 0
             elif graph_row < 0:
@@ -410,9 +415,9 @@ class MoveGenerator:
             """BFS to find all positions reachable via left/right/down movement.
 
             Operates entirely in policy coords (graph indices)."""
-            if start_row < 0 or start_row >= len(movement_graph):
+            if start_row < 0 or start_row >= GRAPH_H:
                 return list(), list()
-            if start_col < 0 or start_col >= len(movement_graph[0]):
+            if start_col < 0 or start_col >= GRAPH_W:
                 return list(), list()
             if movement_graph[start_row][start_col] != 1:
                 return list(), list()
@@ -424,50 +429,75 @@ class MoveGenerator:
             # Mark as visited at enqueue time so each cell enters the queue once
             movement_graph[start_row][start_col] = 2
 
-            # Don't add the start position to the placement queue
-            # because it removes spin information and its placed in the main algorithm
-
-            directions = [(1, 0), (0, 1), (0, -1)]  # down, right, left
-
+            # The start cell's own placement (with its arrival flags, e.g. spin) is
+            # recorded by the caller already. Whether it ALSO deserves a separate
+            # non-spin placement here depends on whether the piece could slide away
+            # and back: only possible if the connected component has more than one
+            # cell. A singleton component (e.g. a tight T-spin pocket) has no such
+            # path, so the start cell must stay excluded in that case -- decided
+            # after the BFS finishes, once the true component size is known.
             is_first_iteration = True
+            start_is_placeable = False
+            visited_count = 0
 
             while queue:
+                visited_count += 1
                 row, col = queue.popleft()
+                graph_row = movement_graph[row]
 
                 is_boundary = False
                 is_placeable = False
-                for d_row, d_col in directions:
-                    new_row, new_col = row + d_row, col + d_col
 
-                    # Check bounds
-                    if (new_row >= len(movement_graph)):
+                # Down
+                below = row + 1
+                if below >= GRAPH_H:
+                    is_placeable = True
+                    is_boundary = True
+                else:
+                    value = movement_graph[below][col]
+                    if value == 1:
+                        movement_graph[below][col] = 2
+                        queue.append((below, col))
+                    elif value == 0:
+                        is_boundary = True
                         is_placeable = True
-                        is_boundary = True
-                        continue
 
-                    if (new_row < 0 or
-                        new_col < 0 or new_col >= len(movement_graph[0])):
-                        is_boundary = True
-                        continue
-
-                    # If position is reachable and not visited
-                    if movement_graph[new_row][new_col] == 1:
-                        movement_graph[new_row][new_col] = 2
-                        queue.append((new_row, new_col))
-                    elif movement_graph[new_row][new_col] == 0:
+                # Right
+                right = col + 1
+                if right >= GRAPH_W:
+                    is_boundary = True
+                else:
+                    value = graph_row[right]
+                    if value == 1:
+                        graph_row[right] = 2
+                        queue.append((row, right))
+                    elif value == 0:
                         is_boundary = True
 
-                    # Check if it's placeable
-                    if d_row == 1 and movement_graph[new_row][new_col] == 0:
-                        is_placeable = True
+                # Left
+                left = col - 1
+                if left < 0:
+                    is_boundary = True
+                else:
+                    value = graph_row[left]
+                    if value == 1:
+                        graph_row[left] = 2
+                        queue.append((row, left))
+                    elif value == 0:
+                        is_boundary = True
 
                 if is_boundary:
                     boundary_positions.append((row, col))
-                if is_placeable: # Don't add first iteration to placeable positions
-                    if not (is_first_iteration and skip_start_placement):
+                if is_placeable:
+                    if is_first_iteration:
+                        start_is_placeable = True
+                    else:
                         placeable_positions.append((row, col))
 
                 is_first_iteration = False
+
+            if start_is_placeable and not (skip_start_placement and visited_count == 1):
+                placeable_positions.append((start_row, start_col))
 
             return boundary_positions, placeable_positions
 
@@ -484,19 +514,29 @@ class MoveGenerator:
         # Step 2: Simple position tracking for rotations
         rotation_queue = deque()
 
+        # Tracks (x, y, rotation, rotation_just_occurred, used_last_kick) tuples
+        # already enqueued, so a rotation state reached via multiple boundary
+        # cells (or the same as spawn) isn't reprocessed and re-sorted for free.
+        seen_rotation_states = set()
+
+        def enqueue_rotation_state(state):
+            if state not in seen_rotation_states:
+                seen_rotation_states.add(state)
+                rotation_queue.append(state)
+
         # Step 3: Start traversal from spawn position
         spawn_x = self.piece.location.x
         spawn_y = self.piece.location.y
         spawn_rotation = self.piece.location.rotation
 
         # Add spawn position to queue
-        rotation_queue.append((spawn_x, spawn_y, spawn_rotation, False, False))
+        enqueue_rotation_state((spawn_x, spawn_y, spawn_rotation, False, False))
 
         # Perform rotations initially
         for i in range(1, 4):
             kick_result = self._try_wallkick_via_graphs(spawn_x, spawn_y, spawn_rotation, i, movement_graphs)
             if kick_result is not None and kick_result[1] >= 0:
-                rotation_queue.append(kick_result)
+                enqueue_rotation_state(kick_result)
 
         while rotation_queue:
             current_x, current_y, current_rotation, rotation_occurred, used_last_kick = rotation_queue.popleft()
@@ -508,8 +548,8 @@ class MoveGenerator:
             current_col = current_x + col_buffer
 
             position_is_not_valid = (
-                current_row < 0 or current_row >= len(graph) or # Out of vertical bounds
-                current_col < 0 or current_col >= len(graph[0]) or # Out of horizontal bounds
+                current_row < 0 or current_row >= GRAPH_H or # Out of vertical bounds
+                current_col < 0 or current_col >= GRAPH_W or # Out of horizontal bounds
                 graph[current_row][current_col] == 0 # Not valid position (0 = blocked)
             )
 
@@ -518,16 +558,18 @@ class MoveGenerator:
                 continue
 
             is_placeable = (
-                current_row + 1 >= len(graph) or  # At bottom of grid
+                current_row + 1 >= GRAPH_H or  # At bottom of grid
                 graph[current_row + 1][current_col] == 0  # Blocked below
             )
 
             already_placed = False
 
             if is_placeable:
-                # Every placeable position is added to the placement queue
-                new_location = PieceLocation(current_x, current_y, current_rotation, rotation_occurred, used_last_kick)
-                self.place_location_queue.append(new_location)
+                # Every placeable position is added to the placement queue.
+                # Stored as a plain tuple (not PieceLocation) to avoid dataclass
+                # allocation overhead in this hot loop; _convert_placements_to_policy
+                # unpacks convolutional-path entries by index.
+                self.place_location_queue.append((current_x, current_y, current_rotation, rotation_occurred, used_last_kick))
                 already_placed = True
 
             position_already_processed = graph[current_row][current_col] == 2
@@ -542,8 +584,7 @@ class MoveGenerator:
 
             # Add all reachable positions as valid placements (only if boundary below)
             for row, col in placeable:
-                new_location = PieceLocation(col - col_buffer, row - row_buffer, current_rotation, False, False)
-                self.place_location_queue.append(new_location)
+                self.place_location_queue.append((col - col_buffer, row - row_buffer, current_rotation, False, False))
 
             # Step 5: Attempt rotations from boundary positions
             if check_rotations:
@@ -555,37 +596,63 @@ class MoveGenerator:
                         kick_result = self._try_wallkick_via_graphs(boundary_x, boundary_y, current_rotation, i, movement_graphs)
                         # Avoid negative indexing
                         if kick_result is not None and kick_result[1] >= 0:
-                            rotation_queue.append(kick_result)
+                            enqueue_rotation_state(kick_result)
 
             # Sort the rotation queue to ensure we process lower rotations first DEBUGGING
-            rotation_queue = deque(sorted(rotation_queue, key=lambda x: x[1]))
+            rotation_queue = deque(sorted(rotation_queue, key=itemgetter(1)))
 
     
     def _convert_placements_to_policy(self):
-        """Convert the placement queue to policy matrix format."""
-        policy_matrix = np.zeros(self.POLICY_SHAPE)
-        
-        for piece_location in self.place_location_queue:
-            o = piece_location.rotation
+        """Convert the placement queue to policy matrix format.
+
+        Placements are either PieceLocation objects (brute-force/harddrop/
+        faster-but-loss paths, and the initial spawn-position check shared by
+        all algorithms) or plain 5-tuples
+        (x, y, rotation, rotation_just_occurred, used_last_kick) (appended by
+        the convolutional path's hot loop, to avoid per-placement PieceLocation
+        allocation there). The queue can therefore be mixed-type.
+        """
+        policy_matrix = np.zeros(self.POLICY_SHAPE, dtype=bool)
+
+        piece_type = self.piece.type
+        is_T = piece_type == "T"
+        n_rotations = len(self.policy_pieces[piece_type])
+        piece_policy_idx = self.policy_piece_to_index[piece_type]
+        row_buffer = self.row_buffer
+        col_buffer = self.col_buffer
+
+        pi_list = []
+        ri_list = []
+        ci_list = []
+
+        for loc in self.place_location_queue:
+            if type(loc) is tuple:
+                x, y, o, rotation_just_occurred, used_last_kick = loc
+            else:
+                x, y, o = loc.x, loc.y, loc.rotation
+                rotation_just_occurred = loc.rotation_just_occurred
+                used_last_kick = loc.rotation_just_occurred_and_used_last_tspin_kick
 
             # Determine T-spin index
             t_spin_index = 0
-            if self.piece.type == "T":
-                if piece_location.rotation_just_occurred_and_used_last_tspin_kick:
+            if is_T:
+                if used_last_kick:
                     t_spin_index = 2
-                elif piece_location.rotation_just_occurred:
+                elif rotation_just_occurred:
                     t_spin_index = 1
 
             # Get policy index; redundant rotations (Z/S/I 2 and 3, O all) share one
-            rotation_index = o % len(self.policy_pieces[self.piece.type])
-            policy_index = self.policy_piece_to_index[self.piece.type][rotation_index][t_spin_index]
+            rotation_index = o % n_rotations
+            pi_list.append(piece_policy_idx[rotation_index][t_spin_index])
 
             # Policy coords = topmost, leftmost mino of the placement, so redundant
             # rotations of the same placement encode to the same cell
-            policy_row = piece_location.y + self.row_buffer[o]
-            policy_col = piece_location.x + self.col_buffer[o]
-            policy_matrix[policy_index][policy_row][policy_col] = 1
-        
+            ri_list.append(y + row_buffer[o])
+            ci_list.append(x + col_buffer[o])
+
+        if pi_list:
+            policy_matrix[pi_list, ri_list, ci_list] = True
+
         return policy_matrix
 
 

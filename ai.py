@@ -49,6 +49,9 @@ HIDE_PRINTS = True
 # Where data and models are saved
 directory_path = Path.cwd().parent / "Storage"
 
+logs_path = directory_path / "logs"
+logs_path.mkdir(exist_ok=True)
+
 total_branch = 0
 number_branch = 0
 
@@ -81,7 +84,7 @@ class Config():
         gating_threshold=0.52, # Minimum winrate to replace the best model
         gating_threshold_type='moreorequal', # 'moreorequal' or 'more'
 
-        MAX_ITER=160, 
+        MAX_ITER=400, 
         CPUCT=0.75, # CPUCT is the scalar multiple of the policy term in PUCT
         DPUCT=1, # DPUCT is an additive scalar in the denominator of in PUCT
 
@@ -337,7 +340,7 @@ def MCTS(config, game, interference_network) -> tuple[tuple, Node, bool]:
 
         # Update policy, move_list and generate new nodes
         if node_state.game.is_terminal == False: # Avoid is node game is over
-            value, policy = evaluate(config, node_state.game, interference_network)
+            value, policy, *_ = evaluate(config, node_state.game, interference_network)
             # value, policy = random_evaluate()
                 
             # Make sure that no values of the policy are below 0
@@ -693,9 +696,25 @@ def train_network_keras(config, model, set):
 
     history = model.fit(x=features,
                         y=y,
-                        batch_size=64, 
-                        epochs=config.epochs, 
+                        batch_size=64,
+                        epochs=config.epochs,
                         shuffle=config.shuffle)
+
+    # Log losses for plot_training_loss_curves
+    # Keras 3 only reports the total loss, so compute per-head losses post-fit
+    preds = model.predict(features, verbose=0)
+    value_loss = float(np.mean((preds[0].flatten() - values.flatten()) ** 2))
+    policy_loss = float(-np.mean(np.sum(policies * np.log(np.clip(preds[1], 1e-7, 1.0)), axis=-1)))
+
+    log_entry = {
+        "model_version": config.model_version,
+        "data_number": highest_data_number(config),
+        "loss": float(history.history['loss'][-1]),
+        "value_loss": value_loss,
+        "policy_loss": policy_loss,
+    }
+    with open(f"{logs_path}/training_log.jsonl", 'a') as f:
+        f.write(ujson.dumps(log_entry) + '\n')
 
 def train_network_pytorch(config, model, set):
     features = list(map(list, zip(*set)))
@@ -788,13 +807,16 @@ def evaluate_from_tflite(game, interpreter):
                for detail in output_details}
     value = outputs[(1, 1)]
     policies = outputs[(1, POLICY_SIZE)]
+    aux = outputs.get((1, 2)) # [avg_height, holes], normalized; None if no aux head
+    if aux is not None:
+        aux = aux[0]
 
     # Both value and policies are returned as arrays
     value = value.item()
     # The flat policy is the (ROWS, COLS, 27) spatial map; MCTS wants (27, ROWS, COLS)
     policies = np.moveaxis(policies.reshape((ROWS, COLS, POLICY_SHAPE[0])), -1, 0)
 
-    return value, policies
+    return value, policies, aux
 
 def evaluate_from_keras(game, model):
     # Use a neural network to return value and policy.
@@ -809,13 +831,14 @@ def evaluate_from_keras(game, model):
                 np_feature = np.expand_dims(np_feature, axis=-1)
             X.append(np_feature)
 
-    value, policies, *_ = model.predict_on_batch(X) # Aux output is training-only
+    value, policies, *rest = model.predict_on_batch(X)
+    aux = rest[0][0] if rest else None # [avg_height, holes], normalized; None if no aux head
     # Both value and policies are returned as arrays
     value = value.item()
     # The flat policy is the (ROWS, COLS, 27) spatial map; MCTS wants (27, ROWS, COLS)
     policies = np.moveaxis(policies.reshape((ROWS, COLS, POLICY_SHAPE[0])), -1, 0)
 
-    return value, policies
+    return value, policies, aux
 
 def evaluate_pytorch(game, model):
     # Use a neural network to return value and policy.
@@ -1471,6 +1494,18 @@ def self_play_loop(config, skip_first_set=False):
         )
 
         print(f"Challenger {win_loss[0]} - {win_loss[1]} Best")
+
+        gating_entry = {
+            "model_version": config.model_version,
+            "challenger_number": next_ver,
+            "challenger_wins": int(win_loss[0]),
+            "best_wins": int(win_loss[1]),
+            "total_games": config.battle_games,
+            "win_rate": float(win_loss[0]) / config.battle_games,
+            "accepted": bool(win),
+        }
+        with open(f"{logs_path}/gating_log.jsonl", 'a') as f:
+            f.write(ujson.dumps(gating_entry) + '\n')
 
         if win:
             # Challenger network becomes next highest version

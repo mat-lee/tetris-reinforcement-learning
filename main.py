@@ -43,7 +43,7 @@ class Main:
             if game.turn == 0 and not game.is_terminal:
                 key = (game.players[0].stats.pieces, game.players[1].stats.pieces)
                 if key != eval_key:
-                    eval_value, _ = evaluate(DefaultConfig, game, interpreter)
+                    eval_value, _, _ = evaluate(DefaultConfig, game, interpreter)
                     eval_key = key
 
             game.show(screen)

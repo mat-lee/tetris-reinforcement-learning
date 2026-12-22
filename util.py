@@ -7,12 +7,26 @@ from player import Player
 import ast
 from collections import namedtuple
 import imageio.v3 as iio
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 import numpy as np
 import pandas as pd
 import pygame
 import time
+
+plots_path = directory_path / "plots"
+plots_path.mkdir(exist_ok=True)
+
+# Make figures crisp by default
+mpl.rcParams.update({
+    "figure.dpi": 150,      # notebook / on-screen
+    "savefig.dpi": 300,     # file output
+    "lines.linewidth": 0.9, # default thinner lines
+    "axes.linewidth": 0.8,
+    "patch.antialiased": True,
+    "text.antialiased": True,
+})
 
 util_t_spin_board = [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 'I'], [0, 0, 0, 0, 0, 0, 0, 0, 0, 'I'], [0, 0, 0, 0, 0, 0, 0, 'Z', 0, 'I'], [0, 0, 0, 'Z', 0, 0, 'Z', 'Z', 'S', 'I'], [0, 0, 'Z', 'Z', 0, 0, 'Z', 'T', 'S', 'S'], [0, 0, 'Z', 'L', 0, 0, 0, 'T', 'T', 'S'], ['J', 'L', 'L', 'L', 'S', 'S', 0, 'T', 'O', 'O'], ['J', 'J', 'J', 'S', 'S', 0, 0, 'J', 'O', 'O'], ['I', 'I', 'I', 'I', 0, 0, 0, 'J', 'J', 'J']]
 util_z_spin_board = [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 'J'], [0, 0, 0, 0, 0, 0, 0, 0, 0, 'J'], ['L', 0, 'T', 0, 0, 0, 0, 0, 'J', 'J'], ['L', 'T', 'T', 0, 0, 0, 0, 0, 0, 'T'], ['L', 'L', 'T', 'O', 'O', 0, 0, 0, 'T', 'T'], ['O', 'O', 'S', 'O', 'O', 0, 0, 0, 'S', 'T'], ['O', 'O', 'S', 'S', 'O', 'O', 0, 0, 'S', 'S'], ['L', 'L', 'I', 'S', 'O', 'O', 'T', 0, 'S', 'S'], [0, 'J', 'I', 'I', 'O', 'O', 0, 0, 'S', 'S'], [0, 'J', 'I', 'I', 'O', 'O', 0, 'S', 'S', 0], ['J', 'J', 'I', 'I', 0, 'I', 'I', 0, 'T', 0], [0, 'S', 'S', 'I', 0, 'I', 'I', 'T', 'T', 0], ['S', 'S', 'Z', 'Z', 0, 'I', 'I', 0, 'T', 0], [0, 'T', 0, 'Z', 'Z', 'I', 'I', 0, 'L', 'L'], ['T', 'T', 0, 0, 'J', 'J', 'J', 0, 0, 'L'], [0, 'T', 0, 0, 0, 0, 'J', 0, 0, 'L'], [1, 1, 1, 1, 0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0, 1, 1, 1, 1]]
@@ -774,7 +788,7 @@ def visualize_policy():
         game.show(screen)
         pygame.display.update()
 
-    value, policy = evaluate(c, game, network)
+    value, policy, *_ = evaluate(c, game, network)
 
     pygame.image.save(screen, f"{directory_path}/policy_visualization_screen.png")
 
@@ -900,7 +914,8 @@ def plot_stats(model_version=None, data_version=None, average_by_model=False, in
 
     change_data = {
         (5.9, 2.4): "Kicktable was corrected from SRS-X to SRS+ and all-spins were fixed for the AI",
-        (5.9, 2.6): "Changed temperature from 0.0 -> 0.1, CForcedPlayout 2 -> 1, DIRICHLET_ALPHA 0.02 -> 0.05, SETS_TO_TRAIN_WITH 10 -> 5"
+        (5.9, 2.6): "Changed temperature from 0.0 -> 0.1, CForcedPlayout 2 -> 1, DIRICHLET_ALPHA 0.02 -> 0.05, SETS_TO_TRAIN_WITH 10 -> 5",
+        (7.0, 3.0): "max_iter: 160 → 400, DIRICHLET_ALPHA: 0.05 → 0.1, use_forced_playouts_and_policy_target_pruning: True → False, Updated model from alphasame to auxresnet, Fixed garbage logic"
     }
 
     # Slightly wider figure; constrained_layout to avoid overlap and preserve sharpness
@@ -911,6 +926,22 @@ def plot_stats(model_version=None, data_version=None, average_by_model=False, in
     rank_added = False
     change_added = False
     stats = ['app', 'dspp']
+
+    # Resolve each change to a plot position; if the exact data version has no
+    # rows in stats, fall back to the next available data version and relabel
+    resolved_changes = {}
+    if {'model_version', 'data_version'}.issubset(df.columns):
+        for (mv, dv), desc in change_data.items():
+            matching = df[(df['model_version'] == mv) & (df['data_version'] == dv)]
+            if matching.empty:
+                later = df[df['data_version'] > dv]
+                if later.empty:
+                    continue
+                matching = later[later['data_version'] == later['data_version'].min()]
+                mv = matching['model_version'].iloc[0]
+                dv = matching['data_version'].iloc[0]
+            x_pos = (matching.index[0] if not average_by_model else matching['model_number'].iloc[0])
+            resolved_changes[(mv, dv)] = (desc, x_pos)
 
     for i, stat in enumerate(stats):
         # Thin line, antialiased, no markers to avoid clutter
@@ -947,21 +978,18 @@ def plot_stats(model_version=None, data_version=None, average_by_model=False, in
             rank_added = True
 
         # Change indicators (thin dashed)
-        for (mv, dv), change in change_data.items():
-            matching = df[(df.get('model_version') == mv) & (df.get('data_version') == dv)] if {'model_version','data_version'}.issubset(df.columns) else pd.DataFrame()
-            if not matching.empty:
-                x_pos = (matching.index[0] if not average_by_model else matching['model_number'].iloc[0])
-                change_line = axs[i].axvline(
-                    x=x_pos,
-                    color='red',
-                    linestyle='--',
-                    alpha=0.5,
-                    linewidth=0.6
-                )
-                if not change_added:
-                    all_handles.append(change_line)
-                    all_labels.append('Change')
-                    change_added = True
+        for (mv, dv), (change, x_pos) in resolved_changes.items():
+            change_line = axs[i].axvline(
+                x=x_pos,
+                color='red',
+                linestyle='--',
+                alpha=0.5,
+                linewidth=0.6
+            )
+            if not change_added:
+                all_handles.append(change_line)
+                all_labels.append('Change')
+                change_added = True
 
     if all_handles:
         fig.legend(
@@ -975,8 +1003,8 @@ def plot_stats(model_version=None, data_version=None, average_by_model=False, in
             shadow=True
         )
 
-    if change_data:
-        change_text = "Changes:\n" + "\n".join([f"• Model {mv}, Data {dv}: {desc}" for (mv, dv), desc in change_data.items()])
+    if resolved_changes:
+        change_text = "Changes:\n" + "\n".join([f"• Model {mv}, Data {dv}: {desc}" for (mv, dv), (desc, _) in resolved_changes.items()])
         fig.text(
             0.02, 0.01, change_text,
             fontsize=7,
@@ -986,7 +1014,7 @@ def plot_stats(model_version=None, data_version=None, average_by_model=False, in
             wrap=True
         )
 
-    png_path = f"{directory_path}/self_play_data_statistics_test.png"
+    png_path = f"{plots_path}/self_play_data_statistics_test.png"
     plt.savefig(png_path, bbox_inches='tight', facecolor='white')
     print(f"Saved {png_path}")
 
@@ -1103,7 +1131,7 @@ def test_policy_piece_invariance(c):
         game.players[game.turn].piece.move_to_spawn()
         game.players[game.turn].held_piece = piece
 
-        value, policy = evaluate(c, game, model)
+        value, policy, *_ = evaluate(c, game, model)
 
         policies.append(policy)
     
@@ -1201,7 +1229,7 @@ def evaluate_value_metrics(num_games):
         game.setup()
 
         while game.is_terminal == False:
-            value, _ = evaluate(c, game, interpreter)
+            value, _, *_ = evaluate(c, game, interpreter)
             game_metrics[game.turn].append(value)
 
             # Make move
@@ -1226,6 +1254,930 @@ def evaluate_value_metrics(num_games):
     
     mse = np.mean(errors)
     print(f"MSE over {num_games} games: {mse}")
+
+# ------------------------- Blog / Analysis Plots -------------------------
+
+def plot_dirichlet_analysis(n_games: int = 10) -> dict:
+    """3-panel Dirichlet alpha analysis for blog post.
+
+    For each alpha value, runs MCTS with and without noise on the same positions
+    and measures:
+      1. % of moves that change vs no-noise baseline
+      2. Mean entropy of the visit-count distribution (search diversity)
+      3. Mean top-1 visit fraction (how concentrated the search is)
+
+    All alpha values are tested with use_dirichlet_s=False so alpha is literal.
+    A vertical line marks the current production alpha (also without S-scaling).
+    """
+    alpha_values = [0.001, 0.01, 0.03, 0.05, 0.1, 0.3, 1.0]
+
+    c = Config()
+    model = load_best_model(c)
+    interpreter = get_interpreter(model)
+
+    stats = {a: {'n_same': 0, 'n_total': 0,
+                 'entropy_sum': 0.0, 'top1_sum': 0.0} for a in alpha_values}
+
+    for _ in range(n_games):
+        game = Game(c.ruleset)
+        game.setup()
+
+        while not game.is_terminal:
+            default_move, _, _ = MCTS(c, game, interpreter)
+
+            for alpha in alpha_values:
+                cfg = Config(DIRICHLET_ALPHA=alpha, use_dirichlet_s=False,
+                             training=True, use_playout_cap_randomization=False)
+                move, tree, _ = MCTS(cfg, game, interpreter)
+
+                visits = np.array(
+                    get_attribute_list_from_tree(tree, 'visit_count'), dtype=float)
+                total = visits.sum()
+
+                # 1. move change rate
+                stats[alpha]['n_same'] += int(move == default_move)
+                stats[alpha]['n_total'] += 1
+
+                # 2. entropy of visit distribution
+                if total > 0:
+                    p = visits[visits > 0] / total
+                    stats[alpha]['entropy_sum'] += float(-np.sum(p * np.log(p)))
+
+                # 3. top-1 concentration
+                if total > 0:
+                    stats[alpha]['top1_sum'] += float(visits.max() / total)
+
+            game.make_move(default_move)
+
+    n_pos = stats[alpha_values[0]]['n_total']
+    labels = [str(a) for a in alpha_values]
+    x = range(len(alpha_values))
+
+    pct_same  = [100 * stats[a]['n_same']  / stats[a]['n_total'] for a in alpha_values]
+    avg_ent   = [stats[a]['entropy_sum']   / stats[a]['n_total'] for a in alpha_values]
+    avg_top1  = [100 * stats[a]['top1_sum'] / stats[a]['n_total'] for a in alpha_values]
+
+    # current production alpha (without S-scaling for fair comparison)
+    current_alpha = c.DIRICHLET_ALPHA
+    current_x = alpha_values.index(current_alpha) if current_alpha in alpha_values else None
+
+    fig, axs = plt.subplots(1, 3, figsize=(13, 4))
+    fig.suptitle(
+        f'Dirichlet Alpha Analysis  ·  {n_games} games, {n_pos} positions\n'
+        f'(production: α={current_alpha}, S={c.DIRICHLET_S}, '
+        f'effective α≈{current_alpha*c.DIRICHLET_S/35:.3f} at 35 legal moves)',
+        fontsize=10)
+
+    panel_data = [
+        (axs[0], pct_same,  '% moves same as no-noise',    'Move Change Rate'),
+        (axs[1], avg_ent,   'Mean entropy of visit counts', 'Search Diversity (Entropy)'),
+        (axs[2], avg_top1,  '% playouts on top-1 move',     'Visit Concentration (Top-1)'),
+    ]
+
+    for ax, values, ylabel, title in panel_data:
+        ax.bar(x, values, color='steelblue', alpha=0.8)
+        if current_x is not None:
+            ax.axvline(x=current_x, color='red', linestyle='--',
+                       linewidth=1.2, label=f'current α={current_alpha}')
+            ax.legend(fontsize=8)
+        ax.set_xticks(list(x), labels)
+        ax.set_xlabel('Dirichlet Alpha')
+        ax.set_ylabel(ylabel)
+        ax.set_title(title)
+
+    plt.tight_layout()
+    out_path = f"{plots_path}/dirichlet_analysis_{c.model_version}.png"
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+    return stats
+
+def plot_mcts_tree_stats(n_games=5, max_iter=None):
+    """9-metric MCTS health check for the blog post.
+
+    Per position computes:
+      1. Effective branching %       — % of legal moves that receive any visits
+      2. Visit Concentration (Top-1) — % of budget on the single best move
+      3. Policy entropy              — Shannon H of the policy prior (pre-search)
+      4. Visit entropy               — Shannon H of the visit distribution (post-search)
+      5. Policy-visit Spearman ρ     — rank correlation on VISITED moves only
+      6. Value spread                — std of value_avg across visited root children
+      7. Root value                  — value_avg at root (game-state confidence)
+      8. Top-1 vs Top-2 value gap    — value difference between best and second-best move
+      9. Policy surprise by phase    — % positions where top-visit ≠ top-policy, per phase
+    """
+    from scipy.stats import spearmanr
+
+    c = Config() if max_iter is None else Config(MAX_ITER=max_iter)
+    model = load_best_model(c)
+    interpreter = get_interpreter(model)
+
+    eff_branch  = []
+    top1        = []
+    pol_ent     = []
+    vis_ent     = []
+    corrs       = []
+    val_spread  = []
+    root_values = []
+    top2_gaps   = []
+    n_legal_arr = []
+    phases      = []
+
+    # Per-phase surprise tracking
+    surprise     = {'early': [0, 0], 'mid': [0, 0], 'late': [0, 0]}  # [n_surprised, n_total]
+
+    for _ in range(n_games):
+        game = Game(c.ruleset)
+        game.setup()
+
+        while not game.is_terminal and len(game.history.states) < MAX_MOVES:
+            move_idx = len(game.history.states)
+            move, tree, _ = MCTS(c, game, interpreter)
+
+            visits   = np.array(get_attribute_list_from_tree(tree, 'visit_count'), dtype=float)
+            policies = np.array(get_attribute_list_from_tree(tree, 'policy'),      dtype=float)
+            values   = np.array(get_attribute_list_from_tree(tree, 'value_avg'),   dtype=float)
+            total    = visits.sum()
+
+            if total > 0 and policies.sum() > 0:
+                n_legal = len(visits)
+                mask    = visits > 0
+
+                phase = 'early' if move_idx < 15 else ('mid' if move_idx < 30 else 'late')
+
+                # 1. Effective branching
+                eff_branch.append(100.0 * mask.sum() / n_legal)
+
+                # 2. Top-1 visit fraction
+                top1.append(100.0 * visits.max() / total)
+                n_legal_arr.append(n_legal)
+
+                # 3. Policy entropy
+                p_pol = policies / policies.sum()
+                pol_ent.append(float(-np.sum(p_pol * np.log(p_pol + 1e-12))))
+
+                # 4. Visit entropy
+                p_vis = visits / total
+                vis_ent.append(float(-np.sum(p_vis[mask] * np.log(p_vis[mask]))))
+
+                # 5. Spearman ρ on visited moves only
+                if mask.sum() >= 2:
+                    rho, _ = spearmanr(policies[mask], visits[mask])
+                    corrs.append(float(rho))
+
+                # 6. Value spread across visited moves
+                visited_values = values[mask]
+                val_spread.append(float(np.std(visited_values)) if len(visited_values) > 1 else 0.0)
+
+                # 7. Root value (post-search game-state confidence)
+                root_values.append(float(tree.data.value_avg))
+
+                # 8. Top-1 vs Top-2 value gap
+                if mask.sum() >= 2:
+                    sorted_by_visits = np.argsort(visits)[::-1]
+                    v1 = values[sorted_by_visits[0]]
+                    v2 = values[sorted_by_visits[1]]
+                    top2_gaps.append(float(abs(v1 - v2)))
+
+                # 9. Policy surprise per phase
+                surprised = int(np.argmax(visits) != np.argmax(policies))
+                surprise[phase][0] += surprised
+                surprise[phase][1] += 1
+
+                phases.append(phase)
+
+            game.make_move(move)
+
+    n_pos        = len(eff_branch)
+    uniform_top1 = 100.0 / np.mean(n_legal_arr) if n_legal_arr else 0.0
+    total_surprised = sum(v[0] for v in surprise.values())
+    total_positions = sum(v[1] for v in surprise.values())
+    overall_surprise_pct = 100.0 * total_surprised / total_positions if total_positions > 0 else 0.0
+
+    fig, axs = plt.subplots(3, 3, figsize=(14, 12))
+    fig.suptitle(
+        f'MCTS Tree Statistics  ·  {n_games} games, {n_pos} positions\n'
+        f'model v{c.model_version},  MAX_ITER={c.MAX_ITER}  '
+        f'(ρ on visited moves only)',
+        fontsize=11)
+
+    def _hist(ax, data, xlabel, title, vline=None, vline_label=None):
+        ax.hist(data, bins=30, color='steelblue', alpha=0.8, edgecolor='none')
+        ax.axvline(np.mean(data), color='red', linestyle='--', linewidth=1.2,
+                   label=f'mean={np.mean(data):.2f}')
+        if vline is not None:
+            ax.axvline(vline, color='green', linestyle=':', linewidth=1.2,
+                       label=vline_label or f'{vline:.2f}')
+        ax.legend(fontsize=8)
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel('Positions')
+        ax.set_title(title)
+
+    _hist(axs[0, 0], eff_branch, '% of legal moves visited', 'Effective Branching %')
+    _hist(axs[0, 1], top1, '% playouts on top-1 move', 'Visit Concentration (Top-1)',
+          vline=uniform_top1, vline_label=f'uniform={uniform_top1:.1f}%')
+    _hist(axs[0, 2], pol_ent,   'Shannon entropy', 'Policy Entropy (prior)')
+    _hist(axs[1, 0], vis_ent,   'Shannon entropy', 'Visit Entropy (post-search)')
+    _hist(axs[1, 1], corrs,     'Spearman ρ',      'Policy–Visit Rank Corr')
+    _hist(axs[1, 2], val_spread,'std of value_avg', 'Value Spread')
+    _hist(axs[2, 0], root_values, 'value_avg at root', 'Root Value (game confidence)',
+          vline=0.0, vline_label='neutral=0')
+    _hist(axs[2, 1], top2_gaps, '|value_avg[1] − value_avg[2]|', 'Top-1 vs Top-2 Value Gap')
+
+    # Panel 9: policy surprise rate by phase
+    phase_order  = ['early', 'mid', 'late']
+    phase_labels = ['Early\n(0–14)', 'Mid\n(15–29)', 'Late\n(30+)']
+    phase_colors = ['#4C9BE8', '#E8904C', '#4CE87A']
+    surprise_pcts = [
+        100.0 * surprise[p][0] / surprise[p][1] if surprise[p][1] > 0 else 0.0
+        for p in phase_order
+    ]
+    phase_counts = [surprise[p][1] for p in phase_order]
+    bars = axs[2, 2].bar(phase_labels, surprise_pcts, color=phase_colors, alpha=0.85, edgecolor='none')
+    axs[2, 2].axhline(overall_surprise_pct, color='red', linestyle='--', linewidth=1.2,
+                      label=f'overall={overall_surprise_pct:.1f}%')
+    for bar, pct, n in zip(bars, surprise_pcts, phase_counts):
+        axs[2, 2].text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.5,
+                       f'{pct:.1f}%\n(n={n})', ha='center', va='bottom', fontsize=8)
+    axs[2, 2].set_ylabel('% positions where top-visit ≠ top-policy')
+    axs[2, 2].set_title('Policy Surprise Rate by Phase')
+    axs[2, 2].legend(fontsize=8)
+    axs[2, 2].set_ylim(0, max(surprise_pcts + [overall_surprise_pct]) * 1.3 + 5)
+
+    plt.tight_layout()
+    out_path = f"{plots_path}/mcts_tree_stats_{c.model_version}.png"
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+    # Console summary
+    summary_lines = [
+        f"\n{'='*52}",
+        f"MCTS Tree Stats  —  model v{c.model_version}  MAX_ITER={c.MAX_ITER}",
+        f"{'='*52}",
+        f"{'Metric':<28} {'Mean':>8}  {'Std':>8}",
+        f"{'-'*52}",
+        f"{'Eff. branching %':<28} {np.mean(eff_branch):>8.1f}  {np.std(eff_branch):>8.1f}",
+        f"{'Top-1 conc. %':<28} {np.mean(top1):>8.1f}  {np.std(top1):>8.1f}  (uniform={uniform_top1:.1f}%)",
+        f"{'Policy entropy':<28} {np.mean(pol_ent):>8.2f}  {np.std(pol_ent):>8.2f}",
+        f"{'Visit entropy':<28} {np.mean(vis_ent):>8.2f}  {np.std(vis_ent):>8.2f}",
+        f"{'Spearman ρ (visited)':<28} {np.mean(corrs):>8.3f}  {np.std(corrs):>8.3f}",
+        f"{'Value spread':<28} {np.mean(val_spread):>8.3f}  {np.std(val_spread):>8.3f}",
+        f"{'Root value':<28} {np.mean(root_values):>8.3f}  {np.std(root_values):>8.3f}",
+        f"{'Top-1/2 value gap':<28} {np.mean(top2_gaps):>8.3f}  {np.std(top2_gaps):>8.3f}",
+        f"{'Policy surprise (overall)':<28} {overall_surprise_pct:>7.1f}%",
+        f"{'-'*52}",
+    ]
+    for p, label in zip(phase_order, ['Early (0–14) ', 'Mid   (15–29)', 'Late  (30+)  ']):
+        if surprise[p][1] > 0:
+            pidx = [i for i, ph in enumerate(phases) if ph == p]
+            summary_lines.append(
+                f"  {label}: n={surprise[p][1]:>3}  "
+                f"surprise={100*surprise[p][0]/surprise[p][1]:.1f}%  "
+                f"top1={np.mean([top1[i] for i in pidx]):.1f}%  "
+                f"val_spread={np.mean([val_spread[i] for i in pidx]):.3f}  "
+                f"root_val={np.mean([root_values[i] for i in pidx]):.3f}"
+            )
+    print('\n'.join(summary_lines))
+
+    return dict(eff_branch=eff_branch, top1=top1, pol_ent=pol_ent, vis_ent=vis_ent,
+                corrs=corrs, val_spread=val_spread, root_values=root_values,
+                top2_gaps=top2_gaps, phases=phases, surprise=surprise)
+
+def compare_forced_playout_configs(configs=None, n_games=3):
+    """Compare MCTS search behavior across forced-playout / pruning Config variants.
+
+    Runs every config against the same game positions (baseline config advances the game).
+    Plots 7 metrics as box plots (+ surprise rate as bar chart) for direct comparison.
+
+    Args:
+        configs: list of (label, dict_of_config_overrides) or None for default suite.
+                 Overrides are applied on top of Config() defaults.
+                 Set use_dirichlet_noise=False to isolate non-noise effects.
+        n_games: number of games (baseline = first config in the list)
+
+    Default suite compares:
+        Eval            — training=False (what we've been measuring)
+        Train-Forced    — training=True, forced playouts off (isolates forced playout effect)
+        Train           — training=True, forced playouts on  (actual self-play)
+        Train+CForced=3 — training=True, CForcedPlayout=3   (more aggressive forced visits)
+    """
+    from scipy.stats import spearmanr
+
+    base_c = Config()
+    model  = load_best_model(base_c)
+    interpreter = get_interpreter(model)
+
+    _shared = dict(use_dirichlet_noise=False, use_playout_cap_randomization=False)
+
+    if configs is None:
+        configs = [
+            ('Eval',             {}),
+            ('Train-Forced',     dict(training=True,  use_forced_playouts_and_policy_target_pruning=False, **_shared)),
+            ('Train',            dict(training=True,  use_forced_playouts_and_policy_target_pruning=True, **_shared)),
+            ('Train+CForced=3',  dict(training=True,  use_forced_playouts_and_policy_target_pruning=True, CForcedPlayout=3, **_shared)),
+        ]
+
+    config_objects = [(label, Config(**overrides)) for label, overrides in configs]
+    labels = [label for label, _ in config_objects]
+    n_configs = len(labels)
+
+    _metrics = ['eff_branch', 'top1', 'vis_ent', 'corr', 'val_spread',
+                'root_val', 'top2_gap', 'surprise']
+    data = {label: {m: [] for m in _metrics} for label in labels}
+
+    baseline_cfg = config_objects[0][1]
+
+    for _ in range(n_games):
+        game = Game(baseline_cfg.ruleset)
+        game.setup()
+
+        while not game.is_terminal and len(game.history.states) < MAX_MOVES:
+            baseline_move, _, _ = MCTS(baseline_cfg, game, interpreter)
+
+            for label, c in config_objects:
+                _, tree, _ = MCTS(c, game, interpreter)
+
+                visits    = np.array(get_attribute_list_from_tree(tree, 'visit_count'), dtype=float)
+                policies  = np.array(get_attribute_list_from_tree(tree, 'policy'),      dtype=float)
+                values    = np.array(get_attribute_list_from_tree(tree, 'value_avg'),   dtype=float)
+                total     = visits.sum()
+
+                if total > 0 and policies.sum() > 0:
+                    mask = visits > 0
+                    p_vis = visits / total
+
+                    data[label]['eff_branch'].append(100.0 * mask.sum() / len(visits))
+                    data[label]['top1'].append(100.0 * visits.max() / total)
+                    data[label]['vis_ent'].append(float(-np.sum(p_vis[mask] * np.log(p_vis[mask]))))
+
+                    if mask.sum() >= 2:
+                        rho, _ = spearmanr(policies[mask], visits[mask])
+                        data[label]['corr'].append(float(rho))
+
+                        sorted_idx = np.argsort(visits)[::-1]
+                        data[label]['top2_gap'].append(float(abs(values[sorted_idx[0]] - values[sorted_idx[1]])))
+
+                    visited_vals = values[mask]
+                    data[label]['val_spread'].append(float(np.std(visited_vals)) if len(visited_vals) > 1 else 0.0)
+                    data[label]['root_val'].append(float(tree.data.value_avg))
+                    data[label]['surprise'].append(int(np.argmax(visits) != np.argmax(policies)))
+
+            game.make_move(baseline_move)
+
+    n_pos = len(data[labels[0]]['top1'])
+    colors = ['#4C9BE8', '#E8904C', '#4CE87A', '#E84C4C', '#9B4CE8'][:n_configs]
+
+    metric_info = [
+        ('eff_branch', 'Effective Branching %',       '% legal moves visited'),
+        ('top1',       'Visit Concentration (Top-1)', '% playouts on top move'),
+        ('vis_ent',    'Visit Entropy',                'Shannon entropy'),
+        ('corr',       'Policy-Visit Rank Corr',       'Spearman ρ (visited)'),
+        ('val_spread', 'Value Spread',                 'std of value_avg'),
+        ('root_val',   'Root Value',                   'value_avg at root'),
+        ('top2_gap',   'Top-1 vs Top-2 Value Gap',    '|v[1] − v[2]|'),
+    ]
+
+    fig, axs = plt.subplots(2, 4, figsize=(18, 9))
+    fig.suptitle(
+        f'MCTS Config Comparison  ·  {n_games} games, {n_pos} positions/config\n'
+        f'model v{base_c.model_version},  MAX_ITER={base_c.MAX_ITER}',
+        fontsize=11)
+
+    bp_props = dict(patch_artist=True, medianprops=dict(color='black', linewidth=1.5),
+                    whiskerprops=dict(linewidth=0.8), capprops=dict(linewidth=0.8),
+                    flierprops=dict(marker='.', markersize=2, alpha=0.4))
+
+    for i, (metric, title, ylabel) in enumerate(metric_info):
+        ax = axs.flatten()[i]
+        plot_data = [data[label][metric] for label in labels]
+        bp = ax.boxplot(plot_data, labels=labels, **bp_props)
+        for patch, color in zip(bp['boxes'], colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.75)
+        ax.set_title(title, fontsize=9)
+        ax.set_ylabel(ylabel, fontsize=8)
+        ax.tick_params(axis='x', labelsize=7, rotation=15)
+
+    # Panel 8: surprise rate as bar chart
+    ax = axs[1, 3]
+    surprise_pcts = [100.0 * np.mean(data[label]['surprise']) for label in labels]
+    bars = ax.bar(range(n_configs), surprise_pcts, color=colors, alpha=0.8, edgecolor='none')
+    for bar, pct in zip(bars, surprise_pcts):
+        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.3,
+                f'{pct:.1f}%', ha='center', va='bottom', fontsize=8)
+    ax.set_xticks(range(n_configs))
+    ax.set_xticklabels(labels, fontsize=7, rotation=15)
+    ax.set_ylabel('% positions surprised', fontsize=8)
+    ax.set_title('Policy Surprise Rate', fontsize=9)
+    ax.set_ylim(0, max(surprise_pcts) * 1.35 + 2)
+
+    plt.tight_layout()
+    out_path = f"{plots_path}/compare_forced_playout_configs_{base_c.model_version}.png"
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+    # Console table
+    col_w = max(len(l) for l in labels) + 2
+    header = f"{'Metric':<22}" + "".join(f"{l:>{col_w}}" for l in labels)
+    print(f"\n{'='*len(header)}\n{header}\n{'-'*len(header)}")
+    for metric, title, _ in metric_info:
+        row = f"{title:<22}"
+        for label in labels:
+            d = data[label][metric]
+            row += f"{np.mean(d):>{col_w}.2f}" if d else f"{'N/A':>{col_w}}"
+        print(row)
+    surp_row = f"{'Policy Surprise %':<22}"
+    for label in labels:
+        surp_row += f"{100*np.mean(data[label]['surprise']):>{col_w}.1f}"
+    print(surp_row)
+    print('='*len(header))
+
+    return data
+
+def plot_mcts_iter_scaling(iter_values=None, n_games=5) -> None:
+    """Scaling curve: entropy collapse, value spread, policy surprise vs MAX_ITER."""
+    if iter_values is None:
+        iter_values = [80, 160, 240, 400, 600, 800, 1200, 1600]
+
+    results = []
+    for max_iter in iter_values:
+        c = Config(MAX_ITER=max_iter)  # training=False by default
+        model = load_best_model(c)
+        interpreter = get_interpreter(model)
+        prior_ents, visit_ents, val_spreads, surprises = [], [], [], []
+        for _ in range(n_games):
+            game = Game(c.ruleset)
+            game.setup()
+            while not game.is_terminal and len(game.history.states) < MAX_MOVES:
+                move, tree, _ = MCTS(c, game, interpreter)
+                visits   = np.array(get_attribute_list_from_tree(tree, 'visit_count'), dtype=float)
+                policies = np.array(get_attribute_list_from_tree(tree, 'policy'),      dtype=float)
+                values   = np.array(get_attribute_list_from_tree(tree, 'value_avg'),   dtype=float)
+                total = visits.sum()
+                if total > 0 and policies.sum() > 0:
+                    mask = visits > 0
+                    p_pol = policies / policies.sum()
+                    prior_ents.append(float(-np.sum(p_pol * np.log(p_pol + 1e-12))))
+                    p_vis = visits / total
+                    visit_ents.append(float(-np.sum(p_vis[mask] * np.log(p_vis[mask]))))
+                    val_spreads.append(float(np.std(values[mask])) if mask.sum() > 1 else 0.0)
+                    surprises.append(int(np.argmax(visits) != np.argmax(policies)))
+                game.make_move(move)
+        entry = {
+            "max_iter": max_iter,
+            "prior_entropy": float(np.mean(prior_ents)),
+            "visit_entropy": float(np.mean(visit_ents)),
+            "entropy_collapse": float(np.mean(prior_ents) - np.mean(visit_ents)),
+            "value_spread": float(np.mean(val_spreads)),
+            "policy_surprise": float(np.mean(surprises) * 100),
+        }
+        results.append(entry)
+        print(f"max_iter={max_iter}: collapse={entry['entropy_collapse']:.3f}, surprise={entry['policy_surprise']:.1f}%")
+
+    iters    = [e["max_iter"]          for e in results]
+    prior_e  = [e["prior_entropy"]     for e in results]
+    visit_e  = [e["visit_entropy"]     for e in results]
+    collapse = [e["entropy_collapse"]  for e in results]
+    spreads  = [e["value_spread"]      for e in results]
+    surp     = [e["policy_surprise"]   for e in results]
+
+    # --- print table ---
+    col_w = [10, 15, 15, 18, 14, 17]
+    header = ["MAX_ITER", "prior_entropy", "visit_entropy", "entropy_collapse", "value_spread", "surprise_%"]
+    sep = "  ".join("-" * w for w in col_w)
+    fmt_h = "  ".join(f"{h:<{w}}" for h, w in zip(header, col_w))
+    print(fmt_h)
+    print(sep)
+    for e in results:
+        row = [str(e["max_iter"]),
+               f"{e['prior_entropy']:.4f}",
+               f"{e['visit_entropy']:.4f}",
+               f"{e['entropy_collapse']:.4f}",
+               f"{e['value_spread']:.4f}",
+               f"{e['policy_surprise']:.1f}"]
+        print("  ".join(f"{v:<{w}}" for v, w in zip(row, col_w)))
+    print()
+
+    def _annotate_extremes(ax, xs, ys, fmt="{:.3f}", color="black"):
+        """Label the minimum and maximum y values."""
+        for xi, yi, label in [(xs[0], ys[0], "min" if ys[0] < ys[-1] else "max"),
+                               (xs[-1], ys[-1], "max" if ys[-1] > ys[0] else "min")]:
+            ax.annotate(fmt.format(yi),
+                        xy=(xi, yi), xytext=(0, 7), textcoords='offset points',
+                        ha='center', fontsize=7, color=color)
+
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+
+    ax = axes[0, 0]
+    ax.plot(iters, prior_e, 'o--', color='gray',      linewidth=0.9, label='prior entropy')
+    ax.plot(iters, visit_e, 'o-',  color='steelblue', linewidth=1.2, label='visit entropy')
+    ax.set_title('Prior vs Visit Entropy')
+    ax.set_ylabel('Shannon entropy')
+    _annotate_extremes(ax, iters, visit_e, color='steelblue')
+
+    axes[0, 1].plot(iters, collapse, 'o-', color='darkblue', linewidth=1.2)
+    axes[0, 1].axhline(0, linestyle='--', color='gray', linewidth=0.7, alpha=0.6)
+    axes[0, 1].set_title('Entropy Collapse (prior − visit)')
+    axes[0, 1].set_ylabel('bits')
+    _annotate_extremes(axes[0, 1], iters, collapse, color='darkblue')
+
+    axes[1, 0].plot(iters, spreads, 'o-', color='tomato', linewidth=1.2)
+    axes[1, 0].set_title('Value Spread')
+    axes[1, 0].set_ylabel('std of value_avg')
+    _annotate_extremes(axes[1, 0], iters, spreads, color='tomato')
+
+    axes[1, 1].plot(iters, surp, 'o-', color='darkorange', linewidth=1.2)
+    axes[1, 1].set_title('Policy Surprise Rate')
+    axes[1, 1].set_ylabel('% positions (top-visit ≠ top-policy)')
+    _annotate_extremes(axes[1, 1], iters, surp, fmt="{:.1f}%", color='darkorange')
+
+    c = Config()
+    for ax in axes.flat:
+        ax.set_xscale('log')
+        ax.set_xlabel('MAX_ITER')
+        ax.axvline(c.MAX_ITER, linestyle=':', color='red', alpha=0.7, linewidth=1.0, label=f'current ({c.MAX_ITER})')
+        ax.grid(True, linewidth=0.5, alpha=0.3)
+        ax.legend(fontsize=7.5)
+
+    out_path = f"{plots_path}/mcts_iter_scaling_{c.model_version}.png"
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def plot_policy_entropy_over_training(last_n_sets: int = 50) -> None:
+    """Policy entropy over training iterations.
+
+    Loads self-play data files in chronological order and computes the mean
+    Shannon entropy of the MCTS policy target per set. A declining entropy
+    curve indicates the agent's search is collapsing onto fewer moves.
+    """
+    c = Config()
+    path = c.data_dir
+
+    filenames = sorted(
+        [f for f in os.listdir(path) if f.split('.')[0].isdigit()],
+        key=lambda f: int(f.split('.')[0])
+    )[-last_n_sets:]
+
+    set_numbers, mean_entropies = [], []
+
+    for filename in filenames:
+        set_num = int(filename.split('.')[0])
+        with open(f"{path}/{filename}", 'r') as f:
+            data = ujson.load(f)
+
+        entropies = []
+        for sample in data:
+            policy = np.array(sample[-1], dtype=float).ravel()
+            total = policy.sum()
+            if total > 0:
+                p = policy[policy > 0] / total
+                entropies.append(float(-np.sum(p * np.log(p))))
+
+        if entropies:
+            set_numbers.append(set_num)
+            mean_entropies.append(float(np.mean(entropies)))
+
+    if not set_numbers:
+        print("No data found.")
+        return
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.plot(set_numbers, mean_entropies, linewidth=0.9, alpha=0.6, label='entropy')
+
+    window = max(3, len(mean_entropies) // 8)
+    if len(mean_entropies) >= window:
+        kernel = np.ones(window) / window
+        trend = np.convolve(mean_entropies, kernel, mode='valid')
+        offset = (len(mean_entropies) - len(trend)) // 2
+        ax.plot(set_numbers[offset: offset + len(trend)], trend,
+                linewidth=1.5, color='red', label='trend')
+
+    ax.set_xlabel('Data set number (proxy for training time)')
+    ax.set_ylabel('Mean Shannon entropy of policy target')
+    ax.set_title('Policy Entropy Over Training\n(lower = more collapsed search)')
+    ax.legend(fontsize=8)
+    ax.grid(True, linewidth=0.5, alpha=0.3)
+
+    out_path = f"{plots_path}/policy_entropy_{c.model_version}.png"
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def plot_value_reliability_diagram(num_games: int = 20, n_bins: int = 10) -> None:
+    """Value reliability (calibration) diagram.
+
+    Plays num_games self-play games, collects (predicted_value, actual_outcome)
+    pairs at every move, then bins predictions and computes the mean actual
+    outcome per bin. A well-calibrated agent's curve should follow y = x.
+
+    Works with both tanh-range (−1..1) and sigmoid-range (0..1) values.
+    """
+    c = Config()
+    interpreter = get_interpreter(load_best_model(c))
+
+    predictions, outcomes = [], []
+
+    for _ in range(num_games):
+        game = Game(c.ruleset)
+        game.setup()
+        game_preds = {0: [], 1: []}
+
+        while not game.is_terminal:
+            value, _, *_ = evaluate(c, game, interpreter)
+            game_preds[game.turn].append(float(value))
+            move, _, _ = MCTS(c, game, interpreter)
+            game.make_move(move)
+
+        winner = game.winner
+        for player_idx in range(2):
+            if winner == -1:
+                outcome = float(c.value_mid)
+            elif winner == player_idx:
+                outcome = float(c.value_max)
+            else:
+                outcome = float(c.value_min)
+            for pred in game_preds[player_idx]:
+                predictions.append(pred)
+                outcomes.append(outcome)
+
+    predictions = np.array(predictions)
+    outcomes = np.array(outcomes)
+
+    v_min, v_max = predictions.min(), predictions.max()
+    bins = np.linspace(v_min, v_max, n_bins + 1)
+    bin_centers, bin_means, bin_counts = [], [], []
+
+    for b in range(n_bins):
+        mask = (predictions >= bins[b]) & (predictions < bins[b + 1])
+        if mask.sum() > 0:
+            bin_centers.append(float((bins[b] + bins[b + 1]) / 2))
+            bin_means.append(float(outcomes[mask].mean()))
+            bin_counts.append(int(mask.sum()))
+
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.plot([v_min, v_max], [v_min, v_max], 'k--', linewidth=0.8, label='perfect calibration')
+    scatter = ax.scatter(bin_centers, bin_means, c=bin_counts,
+                         cmap='Blues', s=60, zorder=3, label='agent')
+    plt.colorbar(scatter, ax=ax, label='samples in bin')
+    ax.set_xlabel('Predicted value')
+    ax.set_ylabel('Mean actual outcome')
+    ax.set_title(f'Value Reliability Diagram\n({num_games} games, {len(predictions)} predictions)')
+    ax.legend(fontsize=8)
+    ax.grid(True, linewidth=0.5, alpha=0.3)
+
+    out_path = f"{plots_path}/value_reliability_{c.model_version}.png"
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def unnormalize_aux(aux):
+    """Invert the calculate_board_metrics normalization.
+
+    aux is the network's [avg_height, holes] output in [0, 1]. Returns raw
+    counts; 'height' is the summed column heights ("avg_height" is a misnomer,
+    see calculate_board_metrics).
+    """
+    return {'height': float(aux[0]) * ROWS * COLS,
+            'holes': float(aux[1]) * (ROWS - 1) * COLS}
+
+def plot_aux_calibration(num_games: int = 1) -> None:
+    """Aux head calibration: predicted vs. actual board metrics.
+
+    Plays num_games self-play games and, at every move, compares the aux head's
+    predicted holes and summed column height (unnormalized) for the active
+    player's board against the actual values computed from the grid.
+
+    Saves a 2x2 chart: per-move time series (top) and predicted-vs-actual
+    scatter with a y = x reference (bottom) for each metric, annotated with
+    MAE, RMSE, mean error (bias), and Pearson r.
+    """
+    c = Config()
+    interpreter = get_interpreter(load_best_model(c))
+
+    actual = {'height': [], 'holes': []}
+    pred = {'height': [], 'holes': []}
+
+    for _ in range(num_games):
+        game = Game(c.ruleset)
+        game.setup()
+        moves = 0
+
+        while not game.is_terminal and moves < MAX_MOVES:
+            _, _, aux = evaluate(c, game, interpreter)
+            if aux is None:
+                raise ValueError("Loaded model has no aux head")
+
+            grid = get_grids(game)[0]
+            heights = col_heights_from_grid(grid)
+            actual['height'].append(int(heights.sum()))
+            actual['holes'].append(count_holes(grid, heights))
+            predicted = unnormalize_aux(aux)
+            pred['height'].append(predicted['height'])
+            pred['holes'].append(predicted['holes'])
+
+            move, _, _ = MCTS(c, game, interpreter)
+            game.make_move(move)
+            moves += 1
+
+    fig, axs = plt.subplots(2, 2, figsize=(11, 8))
+
+    for col, metric in enumerate(('height', 'holes')):
+        a = np.array(actual[metric], dtype=float)
+        p = np.array(pred[metric], dtype=float)
+        err = p - a
+        mae = np.abs(err).mean()
+        rmse = np.sqrt((err ** 2).mean())
+        bias = err.mean()
+        r = np.corrcoef(a, p)[0, 1] if a.std() > 0 and p.std() > 0 else float('nan')
+
+        ax = axs[0][col]
+        ax.plot(a, color='steelblue', label='actual')
+        ax.plot(p, color='tomato', label='predicted')
+        ax.set_title(f'{metric.capitalize()} over game')
+        ax.set_xlabel('Move (all games concatenated)' if num_games > 1 else 'Move')
+        ax.set_ylabel('Summed column heights' if metric == 'height' else 'Holes')
+        ax.legend(fontsize=8)
+        ax.grid(True, linewidth=0.5, alpha=0.3)
+
+        ax = axs[1][col]
+        lim = (0, max(a.max(), p.max()) * 1.05 + 1)
+        ax.plot(lim, lim, 'k--', linewidth=0.8, label='y = x')
+        ax.scatter(a, p, s=12, color='steelblue', alpha=0.5)
+        ax.set_xlim(lim)
+        ax.set_ylim(lim)
+        ax.set_xlabel(f'Actual {metric}')
+        ax.set_ylabel(f'Predicted {metric}')
+        ax.set_title(f'MAE {mae:.2f} | RMSE {rmse:.2f} | bias {bias:+.2f} | r {r:.3f}', fontsize=9)
+        ax.legend(fontsize=8)
+        ax.grid(True, linewidth=0.5, alpha=0.3)
+
+        print(f"{metric}: MAE {mae:.2f}, RMSE {rmse:.2f}, bias {bias:+.2f}, r {r:.3f}, n={len(a)}")
+
+    fig.suptitle(f'Aux Head Calibration ({num_games} game{"s" if num_games != 1 else ""}, {len(actual["height"])} states)')
+
+    out_path = f"{plots_path}/aux_calibration_{c.model_version}.png"
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def plot_training_loss_curves() -> None:
+    """Plot actual training loss recorded during self-play training runs.
+
+    Reads Storage/logs/training_log.jsonl — each line is one training call with
+    {model_version, data_number, loss, value_loss, policy_loss}.
+    Plots value and policy loss over data set number (chronological).
+    """
+    c = Config()
+    log_path = logs_path / "training_log.jsonl"
+    entries = [ujson.loads(line) for line in open(log_path)]
+
+    data_numbers = [e["data_number"] for e in entries]
+    value_losses = [e.get("value_loss") for e in entries]
+    policy_losses = [e.get("policy_loss") for e in entries]
+    total_losses = [e.get("loss") for e in entries]
+
+    window = 5
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 7), sharex=True)
+
+    if any(v is not None for v in value_losses):
+        ax1.plot(data_numbers, value_losses, color='tomato', alpha=0.4, marker='o', markersize=3)
+        if len(value_losses) >= window:
+            smooth = np.convolve(value_losses, np.ones(window) / window, mode='valid')
+            ax1.plot(data_numbers[window - 1:], smooth, color='darkred', linewidth=1.5, label=f'{window}-set avg')
+            ax1.legend(fontsize=8)
+        ax1.set_title('Value MSE (actual training, post-fit eval)')
+    else:
+        ax1.plot(data_numbers, total_losses, color='tomato', alpha=0.4, marker='o', markersize=3)
+        ax1.set_title('Total Loss (value head not separately logged)')
+    ax1.set_ylabel('Loss')
+    ax1.grid(True, linewidth=0.5, alpha=0.3)
+
+    if any(p is not None for p in policy_losses):
+        ax2.plot(data_numbers, policy_losses, color='steelblue', alpha=0.4, marker='o', markersize=3)
+        if len(policy_losses) >= window:
+            smooth = np.convolve(policy_losses, np.ones(window) / window, mode='valid')
+            ax2.plot(data_numbers[window - 1:], smooth, color='darkblue', linewidth=1.5, label=f'{window}-set avg')
+            ax2.legend(fontsize=8)
+        ax2.set_title('Policy Cross-Entropy (actual training, post-fit eval)')
+        ax2.set_ylabel('Loss')
+    ax2.set_xlabel('Data set number')
+    ax2.grid(True, linewidth=0.5, alpha=0.3)
+
+    out_path = f"{plots_path}/training_loss_curves_{c.model_version}.png"
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def plot_gating_outcomes() -> None:
+    """Plot gating battle win rates and attempts-per-challenger from Storage/logs/gating_log.jsonl."""
+    from collections import defaultdict
+    c = Config()
+    log_path = logs_path / "gating_log.jsonl"
+    entries = [ujson.loads(line) for line in open(log_path)]
+
+    win_rates = [e["win_rate"] for e in entries]
+    accepted  = [e["accepted"] for e in entries]
+    threshold = c.gating_threshold
+
+    # Group attempts by challenger number (preserving order of first appearance)
+    groups = defaultdict(list)
+    for e in entries:
+        groups[e["challenger_number"]].append(e)
+    challenger_nums = sorted(groups.keys())
+    attempts_per  = [len(groups[n]) for n in challenger_nums]
+    ever_accepted = [any(e["accepted"] for e in groups[n]) for n in challenger_nums]
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 6), tight_layout=True)
+
+    # --- Top: win rate per attempt (sequential index) ---
+    n = len(entries)
+    colors = ['green' if a else 'red' for a in accepted]
+    ax1.plot(range(n), win_rates, color='gray', linewidth=0.7, alpha=0.5)
+    ax1.scatter(range(n), win_rates, c=colors, s=18, zorder=3)
+    ax1.axhline(threshold, linestyle='--', color='black', linewidth=0.8, label=f'threshold ({threshold})')
+    ax1.axhline(0.5, linestyle=':', color='gray', linewidth=0.6)
+    ax1.set_ylabel('Win rate')
+    ax1.set_title('Gating attempts (green=accepted, red=rejected)')
+    ax1.legend(fontsize=8)
+    ax1.grid(True, linewidth=0.5, alpha=0.3)
+
+    # Shade alternating challenger groups and label them
+    idx = 0
+    for j, num in enumerate(challenger_nums):
+        count = attempts_per[j]
+        if j % 2 == 0:
+            ax1.axvspan(idx - 0.5, idx + count - 0.5, color='gray', alpha=0.06)
+        mid = idx + count / 2 - 0.5
+        ax1.text(mid, ax1.get_ylim()[1] if ax1.get_ylim()[1] > 0 else threshold + 0.05,
+                 str(num), ha='center', va='bottom', fontsize=7, color='#555555')
+        idx += count
+
+    # --- Bottom: attempts per challenger ---
+    bar_colors = ['green' if ok else 'tomato' for ok in ever_accepted]
+    ax2.bar(range(len(challenger_nums)), attempts_per, color=bar_colors, width=0.6, alpha=0.8)
+    ax2.axhline(1, linestyle=':', color='gray', linewidth=0.8)
+    ax2.set_xticks(range(len(challenger_nums)))
+    ax2.set_xticklabels(challenger_nums, fontsize=8)
+    ax2.set_ylabel('Attempts')
+    ax2.set_xlabel('Challenger number')
+    ax2.set_title('Attempts per challenger (green=accepted, red=still failing)')
+    ax2.grid(True, axis='y', linewidth=0.5, alpha=0.3)
+
+    out_path = f"{plots_path}/gating_outcomes_{c.model_version}.png"
+    plt.savefig(out_path, bbox_inches='tight')
+    plt.show()
+    print(f"Saved → {out_path}")
+
+def record_game_gif(output_path=None, max_iter=200, fps=8):
+    """Play one AI vs AI game and save every frame as an animated GIF.
+
+    Args:
+        output_path: destination path (default: Storage/plots/game_v{ver}_m{n}.gif)
+        max_iter:    MCTS iterations per move — lower is faster to generate
+        fps:         GIF playback speed in frames per second
+    """
+    c = Config(MAX_ITER=max_iter)
+
+    network = load_best_model(c)
+    model_number = highest_model_number(c)
+    interpreter = get_interference_network(c, network)
+
+    if output_path is None:
+        output_path = f"{plots_path}/game_v{c.model_version}_m{model_number}.gif"
+
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("Recording game GIF…")
+    pygame.event.get()
+
+    game = Game(c.ruleset)
+    game.setup()
+
+    frames = []
+
+    while not game.is_terminal and len(game.history.states) < MAX_MOVES:
+        move, _, _ = MCTS(c, game, interpreter)
+        game.make_move(move)
+
+        game.show(screen)
+        pygame.display.update()
+        pygame.event.get()
+
+        # surfarray gives (W, H, 3); imageio wants (H, W, 3)
+        raw = pygame.surfarray.array3d(screen)
+        frames.append(np.transpose(raw, (1, 0, 2)).astype(np.uint8))
+
+    duration_ms = int(1000 / fps)
+    iio.imwrite(output_path, frames, duration=duration_ms, loop=0)
+    print(f"Saved {len(frames)}-frame GIF → {output_path}")
+    return output_path
 
 if __name__ == "__main__":
     
@@ -1278,6 +2230,19 @@ if __name__ == "__main__":
     # model.save(f"{directory_path}/models/debug/test_model.keras")
 
     # convert_data_and_train_6_0_to_7_0()
+
+    # ===== BLOG / ANALYSIS =====
+    # plot_dirichlet_analysis(n_games=10)
+    # plot_mcts_tree_stats(n_games=5)
+    # compare_forced_playout_configs(n_games=3)
+    # plot_mcts_iter_scaling(n_games=5)
+    # plot_policy_entropy_over_training()
+    # plot_value_reliability_diagram()
+    # plot_training_loss_curves()
+    # plot_gating_outcomes()
+    # record_game_gif()
+
+
 
 # Command for running python files
 # This is for running many tests at the same time
