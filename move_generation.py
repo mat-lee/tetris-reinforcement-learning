@@ -1,32 +1,41 @@
 from const import *
 import numpy as np
-from scipy import signal
 from collections import deque
 from operator import itemgetter
 from piece_location import PieceLocation
 
-# Binary masks for each (piece type, rotation), precomputed once.
-# Built from mino_coords_dict and cropped to the mino bounding box, so that
-# convolution results are anchored at the topmost, leftmost mino (policy coords).
-def _mino_mask(piece_type, rotation):
-    coords = mino_coords_dict[piece_type][rotation]
-    col_buffer = piece_rotation_col_buffer[piece_type][rotation]
-    row_buffer = piece_rotation_row_buffer[piece_type][rotation]
-    height = max(row for col, row in coords) - row_buffer + 1
-    width = max(col for col, row in coords) - col_buffer + 1
-    mask = np.zeros((height, width), dtype=np.int32)
-    for col, row in coords:
-        mask[row - row_buffer][col - col_buffer] = 1
-    return mask
+# Each slice checks one mino for every possible policy position at once.
+def _mino_slices(piece_type, rotation):
+    left = piece_rotation_col_buffer[piece_type][rotation]
+    top = piece_rotation_row_buffer[piece_type][rotation]
+    return tuple((slice(y - top, y - top + ROWS), slice(x - left, x - left + COLS))
+                 for x, y in mino_coords_dict[piece_type][rotation])
 
-PIECE_MASKS = {
-    piece_type: [_mino_mask(piece_type, rotation) for rotation in range(4)]
-    for piece_type in mino_coords_dict
+MINO_SLICES = {
+    piece_type: [_mino_slices(piece_type, rotation) for rotation in rotations]
+    for piece_type, rotations in policy_pieces.items()
 }
 
-# Movement graphs from convolve_grid_with_piece are always (ROWS, COLS) --
-# 'valid'-mode correlation output shape cancels the mask size against the
-# padding added for it, regardless of piece/rotation.
+def _rotation_kicks(piece_type, rotation):
+    """Map a piece origin to destination graph cells in first-fit kick order."""
+    table = i_wallkicks if piece_type == "I" else wallkicks
+    rotations = []
+    for direction in (1, 2, 3):
+        target = (rotation + direction) % 4
+        top = piece_rotation_row_buffer[piece_type][target]
+        left = piece_rotation_col_buffer[piece_type][target]
+        kicks = table[rotation][target]
+        offsets = tuple((left + dx, top - dy,
+                         piece_type == "T" and direction != 2 and i == len(kicks) - 1)
+                        for i, (dx, dy) in enumerate(kicks))
+        rotations.append((target, offsets))
+    return tuple(rotations)
+
+ROTATION_KICKS = {
+    piece_type: [_rotation_kicks(piece_type, rotation) for rotation in range(4)]
+    for piece_type in policy_pieces
+}
+
 GRAPH_H = ROWS
 GRAPH_W = COLS
 
@@ -59,11 +68,17 @@ class MoveGenerator:
         """Main entry point for move generation."""
         new_policy = np.zeros(self.POLICY_SHAPE)
 
-        # Occupancy grid (1 = blocked), shared by both piece types
-        self.occupancy = np.array(
-            [[0 if cell == 0 else 1 for cell in row] for row in self.player.board.grid],
-            dtype=np.int32)
-        
+        grid = self.player.board.grid
+        occupied = (np.asarray(grid) != 0).any(axis=1)
+        first = int(occupied.argmax())
+        self.highest_row = first if occupied[first] else len(grid)
+
+        if algorithm == 'convolutional':
+            # Three blocked cells cover the maximum offset of an I mino.
+            self.empty = np.zeros((ROWS + 3, COLS + 3), dtype=bool)
+            # Boards mix integer garbage and string piece names.
+            self.empty[:ROWS, :COLS] = [[cell == 0 for cell in row] for row in grid]
+
         # Try both current piece and held piece
         piece_types = self._get_piece_types_to_check()
         
@@ -141,19 +156,12 @@ class MoveGenerator:
     
     def _set_starting_position(self):
         """Set the piece to its starting position."""
-        highest_row = self._get_highest_row()
+        highest_row = self.highest_row
         starting_row = max(highest_row - len(self.piece_dict[self.piece.type]), 
                           self.ROWS - self.SPAWN_ROW)
         self.piece.location.y = starting_row
         
         self._check_add_to_sets(self.piece.type, self.piece.location.copy(), check_placement=True)
-    
-    def _get_highest_row(self):
-        """Find the highest occupied row in the grid."""
-        grid = np.asarray(self.sim_player.board.grid)
-        occupied = (grid != 0).any(axis=1)
-        first = int(occupied.argmax())
-        return first if occupied[first] else len(grid)
     
     def _check_add_to_sets(self, piece_type, piece_location, check_placement=False):
         """Add a location to be checked if not already processed."""
@@ -340,127 +348,41 @@ class MoveGenerator:
             
             self.place_location_queue.append(final_location)
     
-    def _try_wallkick_via_graphs(self, x, y, rotation, direction, movement_graphs):
-        """Wallkick check using precomputed movement graphs instead of per-mino collision.
-
-        Mirrors Player.try_wallkick: tries kicks in table order, first fit wins.
-        Returns (x, y, rotation, rotation_just_occurred, used_last_tspin_kick) or None.
-        """
-        piece_type = self.piece.type
-        final_rotation = (rotation + direction) % 4
-        kicktable = (i_wallkicks if piece_type == "I" else wallkicks)[rotation][final_rotation]
-        graph = movement_graphs[final_rotation]
-        row_buffer = self.row_buffer[final_rotation]
-        col_buffer = self.col_buffer[final_rotation]
-
-        for kick_index, kick in enumerate(kicktable):
-            new_x = x + kick[0]
-            new_y = y - kick[1]
-            graph_row = new_y + row_buffer
-            graph_col = new_x + col_buffer
-
-            if 0 <= graph_row < GRAPH_H and 0 <= graph_col < GRAPH_W:
-                # Graph value 1 or 2 means the position is collision-free
-                fits = graph[graph_row][graph_col] != 0
-            elif graph_row < 0:
-                # Above the graph; positions here can still be valid, check minos directly
-                fits = not self.sim_player.collision(
-                    [[new_x + col, new_y + row]
-                     for col, row in self.mino_coords_dict[piece_type][final_rotation]])
-            else:
-                # Below or beside the graph is always out of bounds
-                fits = False
-
-            if fits:
-                if piece_type == "T":
-                    used_last = kick_index == len(kicktable) - 1 and direction != 2
-                    return (new_x, new_y, final_rotation, True, used_last)
-                return (new_x, new_y, final_rotation, False, False)
-
-        return None
-
     def _convolutional_algorithm(self, check_rotations):
         """
         Advanced convolutional algorithm that finds all moves including spins.
         
         Process:
-        1. Convolve grid with each piece rotation to create movement graphs
+        1. Intersect empty cells for each piece rotation to create movement graphs
         2. Start BFS traversal from spawn position within each graph
         3. When hitting graph boundaries, attempt rotations (wallkicks)
         4. If rotation succeeds, jump to corresponding position in new rotation's graph
         5. Continue traversal until all reachable positions found
         """
-        axes_of_rotation_dict = {
-            "O": 1, "Z": 2, "S": 2, "I": 2,
-            "L": 4, "J": 4, "T": 4,
-        }
-        axes_of_rotation = axes_of_rotation_dict[self.piece.type]
-        
-        def convolve_grid_with_piece(piece_mask):
-            """Convolve grid with piece mask to find valid placement positions.
-
-            Masks are cropped to the minos, so result[row][col] == 1 means the
-            piece with its topmost, leftmost mino at (row, col) fits — the graph
-            is a (ROWS, COLS) grid in policy coords.
-            Out-of-bounds cells are treated as blocked via padding with 1s.
-            """
-            mask_height, mask_width = piece_mask.shape
-            padded = np.pad(self.occupancy, ((0, mask_height - 1), (0, mask_width - 1)),
-                            constant_values=1)
-            overlaps = signal.correlate2d(padded, piece_mask, mode='valid')
-            result = (overlaps == 0).astype(int)
-            return result.tolist()
-        
         def find_reachable_positions(movement_graph, start_row, start_col, skip_start_placement):
             """BFS to find all positions reachable via left/right/down movement.
 
             Operates entirely in policy coords (graph indices)."""
-            if start_row < 0 or start_row >= GRAPH_H:
-                return list(), list()
-            if start_col < 0 or start_col >= GRAPH_W:
-                return list(), list()
-            if movement_graph[start_row][start_col] != 1:
-                return list(), list()
-
-            boundary_positions = list()
-            placeable_positions = list()
-            queue = deque([(start_row, start_col)])
-
-            # Mark as visited at enqueue time so each cell enters the queue once
+            # The caller validated the start cell. Mark each cell on enqueue
+            # and visit the growing list in FIFO order, reusing its tuples.
+            boundary_positions = []
+            placeable_positions = []
+            start = (start_row, start_col)
+            queue = [start]
             movement_graph[start_row][start_col] = 2
 
-            # The start cell's own placement (with its arrival flags, e.g. spin) is
-            # recorded by the caller already. Whether it ALSO deserves a separate
-            # non-spin placement here depends on whether the piece could slide away
-            # and back: only possible if the connected component has more than one
-            # cell. A singleton component (e.g. a tight T-spin pocket) has no such
-            # path, so the start cell must stay excluded in that case -- decided
-            # after the BFS finishes, once the true component size is known.
-            is_first_iteration = True
-            start_is_placeable = False
-            visited_count = 0
-
-            while queue:
-                visited_count += 1
-                row, col = queue.popleft()
+            for position in queue:
+                row, col = position
                 graph_row = movement_graph[row]
-
-                is_boundary = False
-                is_placeable = False
 
                 # Down
                 below = row + 1
-                if below >= GRAPH_H:
-                    is_placeable = True
-                    is_boundary = True
-                else:
-                    value = movement_graph[below][col]
-                    if value == 1:
-                        movement_graph[below][col] = 2
-                        queue.append((below, col))
-                    elif value == 0:
-                        is_boundary = True
-                        is_placeable = True
+                is_boundary = below == GRAPH_H or movement_graph[below][col] == 0
+                if is_boundary:
+                    placeable_positions.append(position)
+                elif movement_graph[below][col] == 1:
+                    movement_graph[below][col] = 2
+                    queue.append((below, col))
 
                 # Right
                 right = col + 1
@@ -487,30 +409,25 @@ class MoveGenerator:
                         is_boundary = True
 
                 if is_boundary:
-                    boundary_positions.append((row, col))
-                if is_placeable:
-                    if is_first_iteration:
-                        start_is_placeable = True
-                    else:
-                        placeable_positions.append((row, col))
+                    boundary_positions.append(position)
 
-                is_first_iteration = False
-
-            if start_is_placeable and not (skip_start_placement and visited_count == 1):
-                placeable_positions.append((start_row, start_col))
+            # A grounded spin can also be a non-spin only if the piece
+            # can slide away and back. Keep the arrival flags in tight pockets.
+            if skip_start_placement and len(queue) == 1:
+                placeable_positions.clear()
 
             return boundary_positions, placeable_positions
 
         # Main algorithm starts here
         
-        # Step 1: Create convolution graphs for each rotation
-        # Store all 4 rotations even if they look the same (different wallkicks/spins)
-        movement_graphs = {}
-        for rotation in range(4):  # Always store all 4 rotations
-            movement_graphs[rotation] = convolve_grid_with_piece(
-                PIECE_MASKS[self.piece.type][rotation]
-            )
-        
+        # All four minos must land on empty cells. Symmetric rotations
+        # share the same geometry but need independent BFS visit markers.
+        graphs = []
+        for a, b, c, d in MINO_SLICES[self.piece.type]:
+            empty = self.empty
+            graphs.append((empty[a] & empty[b] & empty[c] & empty[d]).astype(np.uint8))
+        movement_graphs = [graphs[r % len(graphs)].tolist() for r in range(4)]
+
         # Step 2: Simple position tracking for rotations
         rotation_queue = deque()
 
@@ -524,6 +441,40 @@ class MoveGenerator:
                 seen_rotation_states.add(state)
                 rotation_queue.append(state)
 
+        piece_type = self.piece.type
+        is_t = piece_type == "T"
+        rotation_kicks = ROTATION_KICKS[piece_type]
+
+        def enqueue_rotations(x, y, rotation):
+            for target, offsets in rotation_kicks[rotation]:
+                graph = movement_graphs[target]
+                for dx, dy, used_last in offsets:
+                    row, col = y + dy, x + dx
+                    if row < 0:
+                        # A valid kick above the graph still stops the kick search.
+                        new_x = col - self.col_buffer[target]
+                        new_y = row - self.row_buffer[target]
+                        if self.sim_player.collision(
+                            [[new_x + mx, new_y + my]
+                             for mx, my in self.mino_coords_dict[piece_type][target]]):
+                            continue
+                        break
+                    if row >= GRAPH_H or not 0 <= col < GRAPH_W:
+                        continue
+                    cell = graph[row][col]
+                    if not cell:
+                        continue
+
+                    # A visited cell needs no more traversal. A grounded T can
+                    # still add a spin placement, including a last-kick spin.
+                    if cell == 2 and (not is_t or (row + 1 < GRAPH_H and graph[row + 1][col])):
+                        break
+                    new_y = row - self.row_buffer[target]
+                    if new_y >= 0:
+                        enqueue_rotation_state((col - self.col_buffer[target], new_y,
+                                                target, is_t, used_last))
+                    break  # First fit wins even if already visited.
+
         # Step 3: Start traversal from spawn position
         spawn_x = self.piece.location.x
         spawn_y = self.piece.location.y
@@ -533,10 +484,7 @@ class MoveGenerator:
         enqueue_rotation_state((spawn_x, spawn_y, spawn_rotation, False, False))
 
         # Perform rotations initially
-        for i in range(1, 4):
-            kick_result = self._try_wallkick_via_graphs(spawn_x, spawn_y, spawn_rotation, i, movement_graphs)
-            if kick_result is not None and kick_result[1] >= 0:
-                enqueue_rotation_state(kick_result)
+        enqueue_rotations(spawn_x, spawn_y, spawn_rotation)
 
         while rotation_queue:
             current_x, current_y, current_rotation, rotation_occurred, used_last_kick = rotation_queue.popleft()
@@ -589,16 +537,11 @@ class MoveGenerator:
             # Step 5: Attempt rotations from boundary positions
             if check_rotations:
                 for boundary_row, boundary_col in boundary:
-                    # Try all 4 rotations from this boundary position (not just axes_of_rotation)
-                    boundary_x = boundary_col - col_buffer
-                    boundary_y = boundary_row - row_buffer
-                    for i in range(1, 4):
-                        kick_result = self._try_wallkick_via_graphs(boundary_x, boundary_y, current_rotation, i, movement_graphs)
-                        # Avoid negative indexing
-                        if kick_result is not None and kick_result[1] >= 0:
-                            enqueue_rotation_state(kick_result)
+                    enqueue_rotations(boundary_col - col_buffer, boundary_row - row_buffer,
+                                      current_rotation)
 
-            # Sort the rotation queue to ensure we process lower rotations first DEBUGGING
+            # Visit smaller y first. A lower entry can mark cells visited
+            # before a higher entry reaches them, losing non-spin placements.
             rotation_queue = deque(sorted(rotation_queue, key=itemgetter(1)))
 
     

@@ -2,8 +2,8 @@ from const import *
 
 class Board():
 
-    def __init__(self):
-        self.grid = [[0 for x in range(COLS)] for y in range(ROWS)]
+    def __init__(self, *, grid=None):
+        self.grid = grid if grid is not None else [[0] * COLS for _ in range(ROWS)]
 
     def empty_line(self, row):
         for col in range(COLS):
@@ -25,6 +25,4 @@ class Board():
                 self.grid[ROWS - garbage_lines + i][garbage_col] = 0
 
     def copy(self):
-        new_board = Board()
-        new_board.grid = [x[:] for x in self.grid]
-        return new_board
+        return Board(grid=[row[:] for row in self.grid])

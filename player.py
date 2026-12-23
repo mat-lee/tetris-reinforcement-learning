@@ -8,8 +8,8 @@ import random
 
 class Player:
     """Parent class for both human and AI players."""
-    def __init__(self, ruleset) -> None:
-        self.board = Board()
+    def __init__(self, ruleset, *, board=None) -> None:
+        self.board = board if board is not None else Board()
         self.queue = Queue()
         self.stats = Stats(ruleset)
 
@@ -269,9 +269,7 @@ class Player:
 
     # AI methods
     def copy(self):
-        new_player = Player(self.ruleset)
-        
-        new_player.board = self.board.copy()
+        new_player = Player(self.ruleset, board=self.board.copy())
         new_player.queue = self.queue.copy()
         new_player.stats.pieces = self.stats.pieces
         new_player.stats.b2b = self.stats.b2b

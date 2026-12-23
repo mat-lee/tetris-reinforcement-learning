@@ -74,6 +74,29 @@ def test_data_loading(tmp_path, monkeypatch):
 
 # ------------------------- MCTS -------------------------
 
+def test_search_copy_is_independent():
+    game = fresh_game()
+    game.turn = 1
+    player = game.players[1]
+    player.board.grid[-1][0] = "T"
+    player.garbage_to_receive.append(3)
+    clone = game.copy()
+    assert clone.turn == game.turn
+    assert clone.human_player is clone.players[0]
+    assert clone.ai_player is clone.players[1]
+    assert clone.history is not game.history
+    for original, copied in zip(game.players, clone.players):
+        assert copied.board.grid == original.board.grid
+        assert all(a is not b for a, b in zip(copied.board.grid, original.board.grid))
+        assert copied.queue.pieces is not original.queue.pieces
+        assert copied.stats is not original.stats
+        assert copied.piece.location is not original.piece.location
+    clone.players[1].board.grid[-1][0] = 0
+    clone.players[1].garbage_to_receive.clear()
+    assert player.board.grid[-1][0] == "T"
+    assert player.garbage_to_receive == [3]
+
+
 def test_mcts_tree_sanity(monkeypatch):
     # Visit accounting, leaf expansion, move legality, and move selection
     monkeypatch.setattr(ai, "evaluate", fake_uniform_evaluate)
@@ -183,6 +206,99 @@ def test_move_matrix_algorithms_agree():
         convolutional = get_move_matrix(player, algo='convolutional')
         assert np.array_equal(brute_force.astype(bool), convolutional.astype(bool)), piece_type
 
+@pytest.mark.parametrize("piece_type", MINOS)
+def test_piece_bounds_at_corners(piece_type):
+    player = fresh_game().players[0]
+    for rotation, offsets in mino_coords_dict[piece_type].items():
+        xs, ys = zip(*offsets)
+        for x, dx in [(-min(xs), -1), (COLS - 1 - max(xs), 1)]:
+            for y, dy in [(-min(ys), -1), (ROWS - 1 - max(ys), 1)]:
+                # Padding can put the origin outside the board, never a mino.
+                for direction in (1, 2, 3):
+                    piece = Piece(x, y, piece_type)
+                    piece.location.rotation = rotation
+                    piece.coordinates = piece.get_self_coords
+                    player.piece = piece
+                    assert not player.collision(piece.coordinates)
+                    for sx, sy in [(dx, 0), (0, dy)]:
+                        outside = piece.get_mino_coords(x + sx, y + sy, rotation, piece_type)
+                        assert player.collision(outside)
+                        assert not player.can_move(piece, sx, sy)
+
+                    # Require the first legal kick, or no change if none fits.
+                    table = i_wallkicks if piece_type == "I" else wallkicks
+                    target = (rotation + direction) % 4
+                    expected = (x, y, rotation)
+                    for kx, ky in table[rotation][target]:
+                        cells = Piece.get_mino_coords(x + kx, y - ky, target, piece_type)
+                        if all(0 <= cx < COLS and 0 <= cy < ROWS for cx, cy in cells):
+                            expected = (x + kx, y - ky, target)
+                            break
+                    player.try_wallkick(direction)
+                    assert (piece.location.x, piece.location.y, piece.location.rotation) == expected
+                    assert piece.coordinates == piece.get_self_coords
+                    assert all(0 <= col < COLS and 0 <= row < ROWS
+                               for col, row in piece.coordinates)
+
+
+@pytest.mark.parametrize("piece_type", MINOS)
+@pytest.mark.parametrize("algo", ["brute-force", "convolutional"])
+def test_empty_board_floor_placements(piece_type, algo):
+    matrix = move_matrix_for([], piece_type, piece_type, algo)
+    # On an empty board every horizontal position must reach the floor.
+    # Check each non-spin plane independently, including both walls.
+    for rotation in policy_pieces[piece_type]:
+        xs, ys = zip(*mino_coords_dict[piece_type][rotation])
+        width = max(xs) - min(xs) + 1
+        height = max(ys) - min(ys) + 1
+        expected = np.zeros((ROWS, COLS), dtype=bool)
+        expected[ROWS - height, :COLS - width + 1] = True
+        index = policy_piece_to_index[piece_type][rotation][0]
+        np.testing.assert_array_equal(matrix[index], expected)
+
+
+@pytest.mark.parametrize("algo", ["brute-force", "convolutional"])
+def test_placement_bounds_before_numpy_indexing(monkeypatch, algo):
+    from move_generation import MoveGenerator
+
+    # Inspect raw placements so a negative index cannot silently wrap to the
+    # opposite edge and disappear into another legal move in the final mask.
+    checked_index = MoveGenerator._checked_index
+
+    def bounded_index(generator, location):
+        index = checked_index(generator, location)
+        assert all(0 <= i < size for i, size in zip(index, generator.checked_list.shape))
+        return index
+
+    monkeypatch.setattr(MoveGenerator, "_checked_index", bounded_index)
+    convert = MoveGenerator._convert_placements_to_policy
+
+    def checked_convert(generator):
+        grid = generator.sim_player.board.grid
+        for loc in generator.place_location_queue:
+            if isinstance(loc, tuple):
+                x, y, rotation = loc[:3]
+            else:
+                x, y, rotation = loc.x, loc.y, loc.rotation
+            row = y + generator.row_buffer[rotation]
+            col = x + generator.col_buffer[rotation]
+            assert 0 <= row < ROWS and 0 <= col < COLS
+            cells = Piece.get_mino_coords(x, y, rotation, generator.piece.type)
+            assert all(0 <= cx < COLS and 0 <= cy < ROWS for cx, cy in cells)
+            assert all(grid[cy][cx] == 0 for cx, cy in cells)
+            assert any(cy == ROWS - 1 or grid[cy + 1][cx] != 0 for cx, cy in cells)
+        return convert(generator)
+
+    monkeypatch.setattr(MoveGenerator, "_convert_placements_to_policy", checked_convert)
+    for edge in (0, COLS - 1):
+        well = [[int(col != edge) for col in range(COLS)] for _ in range(4)]
+        for piece_type in MINOS:
+            matrix = move_matrix_for(well, piece_type, "I", algo)
+            vertical_i = policy_piece_to_index["I"][1][0]
+            assert matrix[vertical_i, ROWS - 4, edge]
+    assert move_matrix_for(util_t_spin_board, "T", "I", algo).any()
+
+
 # ------------------------- get_move_list -------------------------
 
 def test_get_move_list():
@@ -219,14 +335,20 @@ def test_network_evaluate():
     assert np.all(np.isfinite(policy))
     assert np.sum(policy) == pytest.approx(1, abs=1e-3)  # softmax
 
-def test_network_evaluate_tflite():
+def test_network_evaluate_tflite(monkeypatch):
     # The tflite path (input reordering, quantization) returns a valid evaluation
     config, model = tiny_network()
     tflite_config = config.copy()
     tflite_config.use_tflite = True
 
     interpreter = get_interpreter(model)
-    value, policy, aux = evaluate(tflite_config, fresh_game(), interpreter)
+    game = fresh_game()
+    value, policy, aux = evaluate(tflite_config, game, interpreter)
+    monkeypatch.setattr(interpreter, "get_input_details", lambda: pytest.fail("uncached inputs"))
+    monkeypatch.setattr(interpreter, "get_output_details", lambda: pytest.fail("uncached outputs"))
+    repeated = evaluate(tflite_config, game, interpreter)
+    for actual, expected in zip(repeated, (value, policy, aux)):
+        np.testing.assert_array_equal(actual, expected)
 
     assert config.value_min <= value <= config.value_max
     assert policy.shape == POLICY_SHAPE
@@ -379,6 +501,22 @@ def test_reflect_policy_matches_mirrored_board():
 
         reflected = np.array(reflect_policy(matrix), dtype=float)
         assert np.array_equal(reflected.astype(bool), mirrored_matrix.astype(bool))
+
+def test_rotation_queue_preserves_non_spin_in_pocket():
+    # Processing rotations in insertion order misses the non-spin at (36, 3).
+    # The higher entry must be explored before the lower pocket is marked visited.
+    grid = [
+        [0, 0, 1, 0, 1, 1, 0, 1, 1, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 1, 1, 0, 0, 1],
+        [1, 0, 1, 0, 1, 1, 0, 0, 0, 1],
+        [0, 1, 0, 0, 0, 0, 1, 1, 1, 0],
+    ]
+    expected = move_matrix_for(grid, "T", "T")
+    actual = move_matrix_for(grid, "T", "T", algo="convolutional")
+    assert expected[policy_piece_to_index["T"][1][0], ROWS - 4, 3]
+    np.testing.assert_array_equal(actual, expected)
+
 
 def test_move_generation_t_spin_board_dual_spin_index():
     # util_t_spin_board is special: it has one cell (T rotation 3, row 37, col 5)

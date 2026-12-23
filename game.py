@@ -4,16 +4,16 @@ from player import Human, AI
 
 class Game:
     """Contains all players and communicates with them."""
-    def __init__(self, ruleset):
+    def __init__(self, ruleset, *, players=None):
         self.ruleset = ruleset
 
-        self.human_player = Human(ruleset)
-        self.ai_player = AI(ruleset)
+        if players is None:
+            players = [Human(ruleset), AI(ruleset)]
+        self.players = players
+        self.human_player, self.ai_player = players
 
         self.turn = 0
         
-        self.players = [self.human_player, self.ai_player]
-
         self.history = History()
 
     # Game methods
@@ -212,8 +212,7 @@ class Game:
             return -1
 
     def copy(self):
-        new_game = Game(self.ruleset)
-        new_game.players = [player.copy() for player in self.players]
+        new_game = Game(self.ruleset, players=[player.copy() for player in self.players])
         new_game.turn = self.turn
 
         return new_game

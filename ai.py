@@ -772,47 +772,32 @@ def evaluate(config, game, network):
     elif config.model == 'pytorch':
         return evaluate_pytorch(game, network)
     
-def evaluate_from_tflite(game, interpreter):
-    # Use a neural network to return value and policy.
-    data = game_to_X(game)
-    X = []
-    for feature in data:
-        if type(feature) in (float, int):
-            X.append(np.expand_dims(np.float32(feature), axis=(0, 1)))
-        else:
-            np_feature = np.expand_dims(np.float32(feature), axis=0)
-            if np_feature.shape == (1, ROWS, COLS): # Expand grids
-                np_feature = np.expand_dims(np_feature, axis=-1)
-            X.append(np_feature)
-    
-    input_details = interpreter.get_input_details()
-    output_details = interpreter.get_output_details()
+def _tflite_layout(interpreter):
+    # The first feature may omit its numeric suffix. Tensor order varies by export.
+    inputs = []
+    for detail in interpreter.get_input_details():
+        name = detail['name'].split(':')[0]
+        suffix = name.rsplit('_', 1)[-1]
+        feature = int(suffix) if suffix.isdigit() else 0
+        inputs.append((detail['index'], feature, tuple(detail['shape'])))
 
-    for i in range(len(X)):
-        split_str = input_details[i]['name'].split(":")[0]
-        
-        if len(split_str) == 12: # "serving_default"
-            idx = 0
-        else: 
-            split_str = split_str.split("_")[2]
-            idx = int(split_str)
-        
-        assert input_details[i]["index"] == i
-        interpreter.set_tensor(i, X[idx])
+    if sorted(feature for _, feature, _ in inputs) != list(range(len(inputs))):
+        raise ValueError('Unexpected TFLite input names')
+    outputs = {tuple(d['shape']): d['index'] for d in interpreter.get_output_details()}
+    return inputs, outputs[(1, 1)], outputs[(1, POLICY_SIZE)], outputs.get((1, 2))
+
+def evaluate_from_tflite(game, interpreter):
+    if not hasattr(interpreter, "game_layout"):  # Interpreter supplied outside get_interpreter
+        interpreter.game_layout = _tflite_layout(interpreter)
+    inputs, value_idx, policy_idx, aux_idx = interpreter.game_layout
+    data = game_to_X(game)
+    for tensor, feature, shape in inputs:
+        interpreter.set_tensor(tensor, np.asarray(data[feature], dtype=np.float32).reshape(shape))
 
     interpreter.invoke()
-
-    # Identify outputs by shape: value (1, 1), policy (1, POLICY_SIZE), aux (1, 2)
-    outputs = {tuple(detail['shape']): interpreter.get_tensor(detail['index'])
-               for detail in output_details}
-    value = outputs[(1, 1)]
-    policies = outputs[(1, POLICY_SIZE)]
-    aux = outputs.get((1, 2)) # [avg_height, holes], normalized; None if no aux head
-    if aux is not None:
-        aux = aux[0]
-
-    # Both value and policies are returned as arrays
-    value = value.item()
+    value = interpreter.get_tensor(value_idx).item()
+    policies = interpreter.get_tensor(policy_idx)
+    aux = interpreter.get_tensor(aux_idx)[0] if aux_idx is not None else None
     # The flat policy is the (ROWS, COLS, 27) spatial map; MCTS wants (27, ROWS, COLS)
     policies = np.moveaxis(policies.reshape((ROWS, COLS, POLICY_SHAPE[0])), -1, 0)
 
@@ -1610,6 +1595,7 @@ def get_interpreter(model):
 
     interpreter = tf.lite.Interpreter(model_content=tflite_model)
     interpreter.allocate_tensors()
+    interpreter.game_layout = _tflite_layout(interpreter)
 
     enablePrint()
 
